@@ -261,6 +261,14 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   unverändert. Details und Lehren in `alpha/ALPHA.md` (Stand a16). Ein
   ASU-Aufruf mit `-out.add=_RAJ,_DEJ` liefert J2000-Dezimalgrad für jeden
   Katalog, auch wenn dessen eigene Spalten B1900 oder Stunden/Minuten sind
+- **Umzugspaket (Alpha a17, noch nicht in Beta/Live):** Projekte und eigene
+  Presets hängen im Browser an der Adresse der Seite. Für den geplanten Umzug
+  auf `astrofly.michaeldoehler.com` gibt es die Sicherungsdatei `.astrofly`
+  (`backupBuild`, `backupImport` in `app.js`, Knöpfe im Projekte-Tab) und den
+  Umzugshinweis (`MOVE`, `moveUpdate`), der nur an der alten Adresse erscheint.
+  Aufbau, Prüfungen und die Reihenfolge für den echten Umzug stehen in
+  `alpha/ALPHA.md` (Stand a17). Die Domain-Einstellung bei GitHub macht Michael
+  selbst (die Pages-API ist für Sitzungen gesperrt)
 - Katalogserver im Browser (Stand Oktober 2026): ESA-Gaia-TAP sendet keinen
   CORS-Header, TAPVizieR sendet ihn doppelt (`*, *`) – beides blockt der
   Browser. Funktionieren: VizieR-ASU (`vizier.cds.unistra.fr/viz-bin/asu-tsv`),

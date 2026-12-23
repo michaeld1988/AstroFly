@@ -15,8 +15,15 @@ const NETWORK = process.env.NETWORK !== "0";
 const MIME = { html: "text/html", js: "text/javascript", css: "text/css", json: "application/json",
   webmanifest: "application/manifest+json", png: "image/png", jpg: "image/jpeg", wcs: "application/octet-stream" };
 
+// Umzugs-Pruefung: solange gesetzt, leitet der Testserver die Probe-Anfrage der App weiter -
+// so wie GitHub Pages die alte Adresse nach dem Umzug auf die eigene Domain
+let MOVED = false;
+
 function serve() {
   const srv = http.createServer((req, res) => {
+    if (MOVED && /[?&]moved=/.test(req.url)) {
+      res.writeHead(301, { Location: "http://127.0.0.1:9/umgezogen" }); res.end(); return;
+    }
     let p = decodeURIComponent(req.url.split("?")[0]);
     if (p.endsWith("/")) p += "index.html";
     const file = path.join(ROOT, p);
@@ -415,6 +422,220 @@ async function testChannel(browser, base, channel) {
     check(channel, "Service Worker und Manifest gehoeren zum Kanal, fremde Kanaele bleiben unberuehrt",
       swc.prefix && swc.others.length === 0 && swc.name === swc.wantName && swc.controlled && swc.shell === 1 && swc.icons && (swc.foreign === null || swc.foreign.length === 0),
       JSON.stringify(swc));
+
+    if (channel === "alpha") {
+      // --- Sicherungsdatei: Projekte und eigene Presets als Datei, hin und zurueck
+      const bk = await page.evaluate(async () => {
+        const sha = async (blob) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))]
+          .map((b) => b.toString(16).padStart(2, "0")).join("");
+        const all = async () => {
+          const db = await projectDb();
+          const tx = db.transaction(["meta", "data"]);
+          const [metas, datas, keys] = await Promise.all([idbReq(tx.objectStore("meta").getAll()),
+            idbReq(tx.objectStore("data").getAll()), idbReq(tx.objectStore("data").getAllKeys())]);
+          const byId = new Map(keys.map((k, i) => [k, datas[i]]));
+          return metas.sort((a, b) => a.date - b.date).map((m) => ({ meta: m, data: byId.get(m.id) }));
+        };
+        const wipe = async () => {
+          const db = await projectDb();
+          await new Promise((ok, no) => { const tx = db.transaction(["meta", "data"], "readwrite");
+            tx.objectStore("meta").clear(); tx.objectStore("data").clear(); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+          localStorage.removeItem(UP_KEY);
+        };
+        // Fingerabdruck eines Projekts: Dateien als Hash, Zahlenfelder mit Typ, Sonderwerte lesbar
+        const print = async (v) => {
+          if (v instanceof Blob) return { file: await sha(v), name: v.name, type: v.type, lm: v.lastModified, size: v.size };
+          if (ArrayBuffer.isView(v)) return { ta: v.constructor.name, vals: Array.from(v).map(String).join(",") };
+          if (v instanceof Map) return { map: await print([...v]) };
+          if (v instanceof Set) return { set: await print([...v]) };
+          if (v instanceof Date) return { date: v.getTime() };
+          if (typeof v === "number" && !Number.isFinite(v)) return { num: String(v) };
+          if (Array.isArray(v)) return Promise.all(v.map(print));
+          if (v && typeof v === "object") { const o = {}; for (const k of Object.keys(v).sort()) o[k] = await print(v[k]); return o; }
+          return v;
+        };
+        await wipe();
+        // 1) echtes Projekt aus der geladenen Demo, ueber den normalen Speichern-Weg
+        $("projName").value = "Sicherung Demo";
+        await saveProject();
+        // 2) kuenstliches Projekt mit allem, was die Datei tragen muss
+        const bytes = new Uint8Array(300000);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31 + (i >> 8) * 7) & 255;
+        const db = await projectDb();
+        await new Promise((ok, no) => {
+          const tx = db.transaction(["meta", "data"], "readwrite");
+          const rq = tx.objectStore("meta").add({ name: "Kunst / Projekt: 1", date: 1700000000000, thumb: "data:image/jpeg;base64,AAAA", starlessName: "a.fit", starsName: null });
+          rq.onsuccess = () => tx.objectStore("data").put({
+            controls: { ctlZoom: "1.5", ctlFlipH: true }, aspect: "9:16",
+            files: { starless: new File([bytes], "a.fit", { type: "application/fits", lastModified: 1690000000000 }), stars: null, depth: new Blob([bytes.subarray(0, 999)], { type: "image/png" }) },
+            extra: { waypoints: [{ x: 0.1, y: -0.2, via: null, curve: [0.2, 0.4] }], seed: 7, wcs: { crval: [83.82, -5.39], cd: [[1e-4, 0], [0, 1e-4]] },
+              gaiaDepth: new Float32Array([0.5, -1.25, NaN, 3e20]), gaiaColorRGB: new Uint8Array([1, 2, 255]), gaiaPM: new Float64Array([1e-9, -2.5]),
+              buf: new Uint16Array([65535, 1, 0]).buffer, odd: { $file: "kein Verweis", nan: NaN, inf: -Infinity, when: new Date(86400000),
+                m: new Map([["a", new Int16Array([-3, 3])]]), st: new Set([1, "zwei"]) }, leer: [], nul: null },
+          }, rq.result);
+          tx.oncomplete = ok; tx.onerror = () => no(tx.error);
+        });
+        localStorage.setItem(UP_KEY, JSON.stringify({ "Mein Flug": { groups: ["camera"], values: { [USER_PRESET_GROUPS.camera[0]]: "5" }, aspect: null } }));
+        const before = await print(await all());
+        const b = await backupBuild({ presets: true });
+        const one = await backupBuild({ ids: [(await all())[0].meta.id] });
+        await wipe();
+        const file = new File([b.blob], "sicherung.astrofly");
+        const r1 = await backupImport(file);
+        const after = await print(await all());
+        const r2 = await backupImport(file);
+        const strip = (list) => JSON.stringify(list.map((p) => ({ ...p, meta: { ...p.meta, id: 0 } })));
+        // 3) kaputte und fremde Dateien
+        const fail = async (f) => { try { await backupImport(f); return "kein Fehler"; } catch (e) { return e.i18n || ("? " + e.message); } };
+        const craft = (man, parts = []) => {
+          const json = new TextEncoder().encode(JSON.stringify(man));
+          const head = new Uint8Array(20); head.set(new TextEncoder().encode("ASTROFLY-BACKUP\n")); new DataView(head.buffer).setUint32(16, json.length, true);
+          return new File([head, json, ...parts], "x.astrofly");
+        };
+        const errs = {
+          text: await fail(new File(["Das ist keine Sicherungsdatei, sondern ein Text."], "a.txt")),
+          cut: await fail(new File([b.blob.slice(0, b.blob.size - 10)], "cut.astrofly")),
+          newer: await fail(craft({ format: "astrofly-backup", version: 99, projects: [], parts: [] })),
+          ref: await fail(craft({ format: "astrofly-backup", version: 1, parts: [],
+            projects: [{ meta: { name: "X", date: 5 }, data: { controls: {}, extra: {}, files: { starless: { $file: 3, name: "a.jpg" } } } }] })),
+          noimg: await fail(craft({ format: "astrofly-backup", version: 1, parts: [],
+            projects: [{ meta: { name: "Y", date: 6 }, data: { controls: {}, extra: {}, files: { starless: "text" } } }] })),
+        };
+        const countAfterErrs = (await all()).length;
+        // 4) fremde Inhalte werden beim Laden bereinigt: Presets tragen nur bekannte Regler,
+        //    ein Vorschaubild ist nie eine Adresse im Netz
+        const camId = USER_PRESET_GROUPS.camera[0];
+        const rc = await backupImport(craft({ format: "astrofly-backup", version: 1, parts: [5],
+          presets: { "Mein Flug": { groups: ["camera"], values: { [camId]: "99" } },
+            Fremd: { groups: ["camera", "gibtsnicht"], values: { [camId]: "3", ctlGibtsNicht: "1", gaiaCatalog: [1, 2, 3] }, aspect: '9:16"]', bild: "data:image/png;base64,AAAA", wcs: { a: 1 } },
+            Kaputt: "text", __proto__x: { groups: [], values: {} } },
+          projects: [{ meta: { name: "Fremdes Projekt", date: 7, thumb: "https://example.com/zaehler.png", id: 1 },
+            data: { controls: {}, extra: {}, files: { starless: { $file: 0, name: "f.jpg", type: "image/jpeg" } } } }] }, [new Uint8Array(5)]));
+        const ups = userPresets();
+        const foreign = (await all()).find((p) => p.meta.name === "Fremdes Projekt");
+        // 5) das echte Projekt laedt aus der zurueckgespielten Sicherung
+        const demoId = (await all()).find((p) => p.meta.name === "Sicherung Demo").meta.id;
+        await loadProject(demoId);
+        const loaded = $("projStatus").textContent === t("projLoaded", "Sicherung Demo") && !!state.starless && state.starless.width > 1000;
+        return { r1, r2, same: strip(before) === strip(after), n: before.length, size: b.blob.size, oneN: one.projects, onePresets: one.presets, oneName: one.name,
+          presetsBack: JSON.stringify(Object.keys(JSON.parse(localStorage.getItem(UP_KEY) || "{}")).sort()), errs, countAfterErrs, rc,
+          keep: ups["Mein Flug"].values[camId], fremd: JSON.stringify(ups.Fremd), kaputt: "Kaputt" in ups, thumb: foreign && foreign.meta.thumb, loaded };
+      });
+      check(channel, "Sicherungsdatei: Projekte und Presets kommen unveraendert zurueck, Doppeltes wird uebersprungen",
+        bk.n === 2 && bk.same && bk.r1.added === 2 && bk.r1.skipped === 0 && bk.r1.presets === 1 && bk.r2.added === 0 && bk.r2.skipped === 2 && bk.r2.presets === 0 &&
+        bk.oneN === 1 && bk.onePresets === 0 && bk.loaded,
+        JSON.stringify({ projekte: bk.n, gleich: bk.same, erst: bk.r1, nochmal: bk.r2, einzeln: [bk.oneN, bk.onePresets, bk.oneName], laedt: bk.loaded, mb: (bk.size / 1048576).toFixed(1) }));
+      check(channel, "Sicherungsdatei: fremde, abgeschnittene und neuere Dateien werden abgelehnt, nichts wird halb uebernommen",
+        bk.errs.text === "projImportBad" && bk.errs.cut === "projImportCut" && bk.errs.newer === "projImportNewer" && bk.errs.ref === "projImportBad" &&
+        bk.errs.noimg === "projImportBad" && bk.countAfterErrs === 2, JSON.stringify({ ...bk.errs, projekte: bk.countAfterErrs }));
+      const camIdWant = await page.evaluate(() => USER_PRESET_GROUPS.camera[0]);
+      check(channel, "Sicherungsdatei: geladene Presets tragen nur bekannte Regler, Vorhandenes bleibt, Vorschaubild nie aus dem Netz",
+        bk.rc.added === 1 && bk.rc.presets === 1 && bk.keep === "5" && bk.fremd === JSON.stringify({ groups: ["camera"], values: { [camIdWant]: "3" }, aspect: null }) &&
+        bk.kaputt === false && bk.thumb === "", JSON.stringify({ ergebnis: bk.rc, behalten: bk.keep, fremd: bk.fremd, vorschau: bk.thumb }));
+
+      // --- derselbe Weg ueber die Knoepfe im Projekte-Tab, danach Neustart der Seite
+      const viaUi = await (async () => {
+        const b64 = await page.evaluate(async () => {
+          const db = await projectDb();
+          await new Promise((ok, no) => { const tx = db.transaction(["meta", "data"], "readwrite");
+            const st = tx.objectStore("meta"); const rq = st.getAll();
+            rq.onsuccess = () => { for (const m of rq.result) if (m.name === "Fremdes Projekt") { st.delete(m.id); tx.objectStore("data").delete(m.id); } };
+            tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+          await rebuildProjectList();
+          window.__bkBlob = null;
+          window.saveBlob = (blob, name) => { window.__bkBlob = blob; window.__bkName = name; };
+          $("btnProjBackup").click();
+          for (let i = 0; i < 1200 && !window.__bkBlob; i++) await new Promise((r) => setTimeout(r, 50));
+          const status = $("projStatus").textContent;
+          const bytes = new Uint8Array(await window.__bkBlob.arrayBuffer());
+          let bin = ""; for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+          const cards = document.querySelectorAll("#projGrid .projcard").length;
+          const fileBtns = [...document.querySelectorAll("#projGrid .projbtns button")].filter((x) => x.textContent === t("projExportBtn")).length;
+          // alles loeschen: die Sicherung ist jetzt das Einzige, was bleibt
+          await new Promise((ok, no) => { const tx = db.transaction(["meta", "data"], "readwrite");
+            tx.objectStore("meta").clear(); tx.objectStore("data").clear(); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+          localStorage.removeItem(UP_KEY);
+          await rebuildProjectList();
+          return { b64: btoa(bin), status, name: window.__bkName, cards, fileBtns, empty: document.querySelectorAll("#projGrid .projcard").length };
+        });
+        await page.setInputFiles("#fileProjImport", { name: b64.name, mimeType: "application/octet-stream", buffer: Buffer.from(b64.b64, "base64") });
+        await page.waitForFunction(() => document.querySelectorAll("#projGrid .projcard").length === 2, null, { timeout: 90000 });
+        const st2 = await page.evaluate(() => ({ status: $("projStatus").textContent, want: t("projImportDone", 2, 0, 2) }));
+        await page.reload({ waitUntil: "load" });
+        await page.waitForTimeout(800);
+        const re = await page.evaluate(async () => {
+          const db = await projectDb();
+          const tx = db.transaction(["meta", "data"]);
+          const [metas, datas] = await Promise.all([idbReq(tx.objectStore("meta").getAll()), idbReq(tx.objectStore("data").getAll())]);
+          const art = datas.find((d) => d.files.starless.name === "a.fit");
+          const bytes = new Uint8Array(await art.files.starless.arrayBuffer());
+          let ok = bytes.length === 300000;
+          for (let i = 0; ok && i < bytes.length; i += 997) ok = bytes[i] === ((i * 31 + (i >> 8) * 7) & 255);
+          const id = metas.find((m) => m.name === "Sicherung Demo").id;
+          await loadProject(id);
+          return { n: metas.length, bytesOk: ok, presets: Object.keys(userPresets()).length,
+            loaded: $("projStatus").textContent === t("projLoaded", "Sicherung Demo") && !!state.starless };
+        });
+        return { name: b64.name, status1: b64.status, cards: b64.cards, fileBtns: b64.fileBtns, empty: b64.empty, importOk: st2.status === st2.want, status2: st2.status, ...re };
+      })();
+      check(channel, "Sicherungsdatei ueber die Knoepfe: speichern, alles loeschen, laden, nach Neustart noch da und ladbar",
+        /^AstroFly-backup-\d{4}-\d\d-\d\d\.astrofly$/.test(viaUi.name) && viaUi.cards === 2 && viaUi.fileBtns === 2 && viaUi.empty === 0 && viaUi.importOk &&
+        viaUi.n === 2 && viaUi.bytesOk && viaUi.presets === 2 && viaUi.loaded, JSON.stringify(viaUi));
+
+      // --- Umzugshinweis: nur an der alten Adresse, vorher als Ankuendigung, nachher mit dem Weg zur neuen
+      const mv = await (async () => {
+        const out = {};
+        const snap = () => page.evaluate(() => ({ kind: moveKind, shown: !$("moveBanner").hidden, text: $("moveText").textContent,
+          backup: !$("btnMoveBackup").hidden, open: !$("btnMoveOpen").hidden, later: !$("btnMoveLater").hidden }));
+        out.table = await page.evaluate(() => [
+          moveBannerKind({ onOldHost: false, moved: true, hasData: true, snoozeUntil: 0, now: 5 }),
+          moveBannerKind({ onOldHost: true, moved: false, hasData: false, snoozeUntil: 0, now: 5 }),
+          moveBannerKind({ onOldHost: true, moved: false, hasData: true, snoozeUntil: 0, now: 5 }),
+          moveBannerKind({ onOldHost: true, moved: false, hasData: true, snoozeUntil: 9, now: 5 }),
+          moveBannerKind({ onOldHost: true, moved: true, hasData: true, snoozeUntil: 9, now: 5 }),
+          moveBannerKind({ onOldHost: true, moved: true, hasData: false, snoozeUntil: 0, now: 5 }),
+        ].join(","));
+        out.elsewhere = await snap();                       // Testadresse ist nicht die alte Adresse
+        await page.evaluate(async () => { await navigator.serviceWorker.ready;
+          for (let i = 0; i < 50 && !navigator.serviceWorker.controller; i++) await new Promise((r) => setTimeout(r, 100));
+          MOVE.oldHost = location.hostname; MOVE.oldBase = "/"; localStorage.removeItem(MOVE_SNOOZE_KEY); await moveUpdate(true); });
+        out.soon = await snap();
+        out.target = await page.evaluate(() => moveTargetUrl());
+        await page.evaluate(() => { $("btnMoveLater").click(); });
+        out.snoozed = await snap();                         // schliesst sofort
+        await page.evaluate(() => moveUpdate(false));
+        out.snoozedStill = await snap();                    // und bleibt zu, solange vertagt
+        MOVED = true;
+        out.probe = await page.evaluate(async () => ({ controlled: !!navigator.serviceWorker.controller, moved: await moveProbe() }));
+        await page.evaluate(() => moveUpdate(true));
+        out.done = await snap();
+        MOVED = false;
+        await page.evaluate(() => moveUpdate(false));       // ohne neue Pruefung (z. B. offline) bleibt der Stand
+        out.kept = await snap();
+        await page.evaluate(async () => { window.__bkBlob = null; window.saveBlob = (blob) => { window.__bkBlob = blob; };
+          $("btnMoveBackup").click(); for (let i = 0; i < 1200 && !window.__bkBlob; i++) await new Promise((r) => setTimeout(r, 50));
+          await new Promise((r) => setTimeout(r, 100)); });
+        out.bannerBackup = await page.evaluate(() => ({ size: window.__bkBlob ? window.__bkBlob.size : 0, status: $("moveStatus").textContent, want: !$("moveStatus").hidden }));
+        await page.evaluate(async () => { const db = await projectDb();
+          await new Promise((ok, no) => { const tx = db.transaction(["meta", "data"], "readwrite");
+            tx.objectStore("meta").clear(); tx.objectStore("data").clear(); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+          localStorage.removeItem(UP_KEY); await moveUpdate(false); });
+        out.doneEmpty = await snap();
+        await page.evaluate(() => moveUpdate(true));
+        out.back = await snap();
+        out.seen = await page.evaluate(() => localStorage.getItem(MOVE_SEEN_KEY));
+        return out;
+      })();
+      check(channel, "Umzugshinweis: nur an der alten Adresse, Ankuendigung laesst sich vertagen",
+        mv.table === ",,soon,,done,doneEmpty" && !mv.elsewhere.shown && mv.soon.kind === "soon" && mv.soon.shown && mv.soon.backup && mv.soon.later && !mv.soon.open &&
+        mv.soon.text.includes("astrofly.michaeldoehler.com/alpha") && mv.target === "https://astrofly.michaeldoehler.com/alpha/" && !mv.snoozed.shown && !mv.snoozedStill.shown,
+        JSON.stringify({ tabelle: mv.table, fremd: mv.elsewhere.shown, vorher: mv.soon, ziel: mv.target, vertagt: !mv.snoozed.shown, bleibtZu: !mv.snoozedStill.shown }));
+      check(channel, "Umzugshinweis: Weiterleitung der alten Adresse wird durch den Service Worker hindurch erkannt",
+        mv.probe.controlled && mv.probe.moved === true && mv.done.kind === "done" && mv.done.shown && mv.done.backup && mv.done.open && !mv.done.later &&
+        mv.kept.kind === "done" && mv.bannerBackup.size > 100000 && mv.bannerBackup.want && mv.doneEmpty.kind === "doneEmpty" && !mv.doneEmpty.backup && mv.doneEmpty.open &&
+        mv.back.kind === null && !mv.back.shown && mv.seen === null,
+        JSON.stringify({ probe: mv.probe, nachher: mv.done.kind, bleibt: mv.kept.kind, sicherung: mv.bannerBackup.size, status: mv.bannerBackup.status.slice(0, 60), leer: mv.doneEmpty.kind, zurueck: mv.back.kind, merker: mv.seen }));
+    }
     check(channel, "Keine JS-Fehler insgesamt", errors.length === 0, errors.slice(0, 2).join(" | "));
   } catch (e) {
     check(channel, "Ablauf", false, e.message.slice(0, 300));
