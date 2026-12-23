@@ -135,6 +135,7 @@ const state = {
   flipOnlyStarless: false, // Spiegeln wirkt nur aufs Starless (Maske/Koordinaten bleiben)
   anchorStars: 100,      // % Sterne im Nebel verankern (100 = physikalisch korrekt)
   objInfo: null,         // erkanntes Hauptobjekt { id, facts, otype }
+  objSource: "simbad",   // woher die erkannten Objekte stammen: "simbad" oder "vizier" (Ausweichquelle)
   cardCustom: {},        // Infokarte: eigene Felder (name, type, size, dist, age, note)
   labels: null,          // Feld-Beschriftungen [{ id, x, y, sizePlane, otype, on }]
   showInfo: true,        // Infokarte ins Video einblenden
@@ -4794,7 +4795,7 @@ function drawOverlayTo(ctx, W, H, loopT, cam, fade) {
       ctx.globalAlpha = a * 0.8 * baseA;
       ctx.fillStyle = T.accCol;
       ctx.font = `${10.5 * u}px ${fam}`;
-      if (!info.user && f) ctx.fillText("Data: SIMBAD/CDS · ESA Gaia DR3", x0 + 2 * u, y0 + cardH + 15 * u);
+      if (!info.user && f) ctx.fillText(`Data: ${state.objSource === "vizier" ? "VizieR" : "SIMBAD"}/CDS · ESA Gaia DR3`, x0 + 2 * u, y0 + cardH + 15 * u);
       ctx.globalAlpha = baseA;
     }
   }
@@ -9627,11 +9628,18 @@ $("btnObjects").addEventListener("click", async () => {
   stageToast(t("objDetecting"));
   $("btnObjects").disabled = true;
   try {
-    const objs = await querySimbad(c.ra, c.dec, radius);
+    // SIMBAD zuerst; antwortet dort kein Server, kommen die Namen aus den
+    // Katalogen bei VizieR (alt = Ausweichquelle, siehe queryFieldObjects)
+    const found = await queryFieldObjects(c.ra, c.dec, radius, () => {
+      setObjStatus("objDetectingAlt");
+      stageToast(t("objDetectingAlt"));
+    });
+    const objs = found.objs, alt = found.alt;
     // Markante Sterne (Wolf-Rayet, helle Sterne mit Eigennamen) sind ein
-    // Bonus - scheitert nur diese Abfrage, fehlt lediglich die Stern-Ebene
+    // Bonus - scheitert nur diese Abfrage, fehlt lediglich die Stern-Ebene.
+    // Bei einem SIMBAD-Ausfall gar nicht erst fragen (wieder ueber eine Minute Wartezeit)
     let starObjs = [];
-    try { starObjs = await querySimbadStars(c.ra, c.dec, radius); } catch { /* optional */ }
+    if (!alt) { try { starObjs = await querySimbadStars(c.ra, c.dec, radius); } catch { /* optional */ } }
     // Objekte, die SIMBAD als Stern fuehrt, aber unter einem Nebelnamen
     // bekannt sind (NGC 6888 = WR 136), bekommen den Nebelnamen - der
     // Stern-Eintrag desselben Objekts entfaellt, sonst stehen beide Namen
@@ -9674,10 +9682,11 @@ $("btnObjects").addEventListener("click", async () => {
       state.objInfo = null; state.labels = null;
       state.objChoices = null; state.objRegion = null;
       rebuildObjList();
-      setObjStatus("objNone");
+      setObjStatus(alt ? "objNoneAlt" : "objNone");
     } else {
       items.sort((a, b) => b.sizePlane - a.sizePlane);
       state.objChoices = items;
+      state.objSource = alt ? "vizier" : "simbad";
       state.objRegion = findObjectRegion(items);
       state.cardChoice = "auto";
       applyCardChoice();
@@ -9691,7 +9700,7 @@ $("btnObjects").addEventListener("click", async () => {
           custom: prev && prev.custom ? prev.custom : undefined };
       }).concat(old.filter((l) => l.user));
       rebuildObjList();
-      setObjStatus("objFound", items.length, state.objInfo.id);
+      setObjStatus(alt ? "objFoundAlt" : "objFound", items.length, state.objInfo.id);
     }
   } catch (e) {
     // Antwortet kein einziger Server, liegt es fast immer an einem Ausfall dort:
@@ -10518,7 +10527,7 @@ async function saveProject() {
       wcs: S.wcs, wcsFit: S.wcsFit, wcsFlip: S.wcsFlip,
       gaiaCatalog: S.gaiaCatalog, gaiaDepth: S.gaiaDepth, gaiaColorRGB: S.gaiaColorRGB,
       gaiaPM: S.gaiaPM, gaiaInfo: S.gaiaInfo,
-      labels: cleanLabels, objInfo: S.objInfo, objChoices: S.objChoices, objRegion: S.objRegion,
+      labels: cleanLabels, objInfo: S.objInfo, objChoices: S.objChoices, objRegion: S.objRegion, objSource: S.objSource,
       cardCustom: S.cardCustom || {},
       moonObj: S.moonObj,
     },
@@ -10607,6 +10616,7 @@ async function loadProject(id) {
     state.cardCustom = X.cardCustom || {};
     syncCardInputs();
     state.objChoices = X.objChoices || null;
+    state.objSource = X.objSource === "vizier" ? "vizier" : "simbad";
     state.objRegion = X.objRegion || null;
     state.moonObj = X.moonObj || "moon";
     $("selMoonObj").value = state.moonObj;

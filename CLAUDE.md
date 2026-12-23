@@ -13,7 +13,7 @@ kein Build-Schritt, alles läuft lokal im Browser.
 - Claude ist der alleinige Entwickler; Michael testet, gibt Feedback und
   entscheidet über Releases.
 
-## Kern-Features (Stand: 23. Dezember 2026, live v2026-12-23-1)
+## Kern-Features (Stand: 23. Dezember 2026, live v2026-12-23-2)
 
 **Neu mit v2026-12-23-1 (Beta b1/b2 = Alpha a14/a15 komplett live):**
 Wolken-Objekte (Tiefen-Engine v3), Look-Regler in Lightroom-Gruppen mit
@@ -254,7 +254,7 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   Fehlertoleranz für Teilabfragen braucht immer den Fall „alle gescheitert“.
   Der Smoke-Test wertet einen gemeldeten SIMBAD-Ausfall als übersprungen,
   nicht als Fehler der App
-- **Ausweichquelle für Objektnamen (Alpha a16):** `queryFieldObjects` fragt
+- **Ausweichquelle für Objektnamen (seit v2026-12-23-2 in allen Kanälen):** `queryFieldObjects` fragt
   zuerst SIMBAD und holt bei einem Ausfall die Objekte aus NGC 2000.0
   (VII/118) und Sharpless (VII/20) über `fetchCds("vizier", …)`. Gleiche
   Rückgabeform wie `querySimbad`, deshalb läuft der Rest der Erkennung

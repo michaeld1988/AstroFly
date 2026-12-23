@@ -94,14 +94,14 @@ const OBJECT_FACTS = {
 
 // SIMBAD-Objekttypen -> Anzeigename (für Objekte ohne kuratierten Eintrag)
 const OTYPE_NAMES = {
-  de: { G: "Galaxie", AGN: "Galaxie (aktiver Kern)", SyG: "Seyfert-Galaxie", Sy1: "Seyfert-Galaxie", Sy2: "Seyfert-Galaxie", EmG: "Galaxie", SBG: "Starburst-Galaxie", GiG: "Galaxie", GiP: "Galaxie", LIN: "Galaxie", IG: "Galaxie", GlC: "Kugelsternhaufen", OpC: "Offener Sternhaufen", "Cl*": "Sternhaufen", HII: "Emissionsnebel", SNR: "Supernova-Überrest", PN: "Planetarischer Nebel", RNe: "Reflexionsnebel", ISM: "Nebel", Neb: "Nebel", sh: "Nebel (Gasschale)", MoC: "Molekülwolke", DNe: "Dunkelnebel", EmO: "Emissionsobjekt", glb: "Globule", SFR: "Sternentstehungsregion",
+  de: { G: "Galaxie", AGN: "Galaxie (aktiver Kern)", SyG: "Seyfert-Galaxie", Sy1: "Seyfert-Galaxie", Sy2: "Seyfert-Galaxie", EmG: "Galaxie", SBG: "Starburst-Galaxie", GiG: "Galaxie", GiP: "Galaxie", LIN: "Galaxie", IG: "Galaxie", GlC: "Kugelsternhaufen", OpC: "Offener Sternhaufen", "Cl*": "Sternhaufen", HII: "Emissionsnebel", "C+N": "Sternhaufen mit Nebel", SNR: "Supernova-Überrest", PN: "Planetarischer Nebel", RNe: "Reflexionsnebel", ISM: "Nebel", Neb: "Nebel", sh: "Nebel (Gasschale)", MoC: "Molekülwolke", DNe: "Dunkelnebel", EmO: "Emissionsobjekt", glb: "Globule", SFR: "Sternentstehungsregion",
         "WR*": "Wolf-Rayet-Stern", "SB*": "Doppelstern", "V*": "Veränderlicher Stern",
         "*": "Stern", "s*b": "Blauer Überriese", "s*r": "Roter Überriese",
         "s*y": "Gelber Überriese", "Em*": "Emissionslinien-Stern", "Be*": "Be-Stern",
         "RG*": "Roter Riese", "C*": "Kohlenstoffstern", "cC*": "Cepheid",
         "Y*O": "Junger Stern", "Or*": "Junger Stern (Orion-Typ)", "TT*": "T-Tauri-Stern",
         "Pe*": "Besonderer Stern", "bC*": "Beta-Cephei-Stern", "PM*": "Stern" },
-  en: { G: "Galaxy", AGN: "Galaxy (active nucleus)", SyG: "Seyfert galaxy", Sy1: "Seyfert galaxy", Sy2: "Seyfert galaxy", EmG: "Galaxy", SBG: "Starburst galaxy", GiG: "Galaxy", GiP: "Galaxy", LIN: "Galaxy", IG: "Galaxy", GlC: "Globular cluster", OpC: "Open cluster", "Cl*": "Star cluster", HII: "Emission nebula", SNR: "Supernova remnant", PN: "Planetary nebula", RNe: "Reflection nebula", ISM: "Nebula", Neb: "Nebula", sh: "Nebula (gas shell)", MoC: "Molecular cloud", DNe: "Dark nebula", EmO: "Emission object", glb: "Globule", SFR: "Star-forming region",
+  en: { G: "Galaxy", AGN: "Galaxy (active nucleus)", SyG: "Seyfert galaxy", Sy1: "Seyfert galaxy", Sy2: "Seyfert galaxy", EmG: "Galaxy", SBG: "Starburst galaxy", GiG: "Galaxy", GiP: "Galaxy", LIN: "Galaxy", IG: "Galaxy", GlC: "Globular cluster", OpC: "Open cluster", "Cl*": "Star cluster", HII: "Emission nebula", "C+N": "Star cluster with nebula", SNR: "Supernova remnant", PN: "Planetary nebula", RNe: "Reflection nebula", ISM: "Nebula", Neb: "Nebula", sh: "Nebula (gas shell)", MoC: "Molecular cloud", DNe: "Dark nebula", EmO: "Emission object", glb: "Globule", SFR: "Star-forming region",
         "WR*": "Wolf-Rayet star", "SB*": "Binary star", "V*": "Variable star",
         "*": "Star", "s*b": "Blue supergiant", "s*r": "Red supergiant",
         "s*y": "Yellow supergiant", "Em*": "Emission-line star", "Be*": "Be star",
@@ -114,7 +114,7 @@ const OTYPE_NAMES = {
 // Einzelsterne aus Katalogen (z. B. "NGC 7235 8") sollen hier NICHT durch
 const INTERESTING_OTYPES = new Set(["G", "AGN", "SyG", "Sy1", "Sy2", "EmG",
   "SBG", "GiG", "GiP", "LIN", "IG", "GlC", "OpC", "Cl*", "HII", "SNR", "PN",
-  "RNe", "ISM", "Neb", "sh", "MoC", "DNe", "EmO", "glb", "SFR"]);
+  "RNe", "ISM", "Neb", "sh", "MoC", "DNe", "EmO", "glb", "SFR", "C+N"]);
 
 // Kuratierte Regionen/Komplexe: Sobald genug Mitglieder im Feld erkannt
 // werden, beschreibt die Infokarte den Gesamtkomplex - die Beschriftungen
@@ -410,6 +410,172 @@ async function querySimbadStars(ra, dec, radiusDeg) {
     byMain.set(mainId, { id: alias, main: mainId, ra: oRa, dec: oDec, otype, star: true });
   }
   return [...byMain.values()];
+}
+
+// ---- Ausweichquelle fuer Objektnamen, wenn kein SIMBAD-Server antwortet ----
+// (Anlass: 23.12.2026 - Strassburg, Harvard und IDIA lieferten gleichzeitig
+// nichts.) Die Objekte des Feldes kommen dann aus zwei klassischen Katalogen
+// bei VizieR, das eigene Server und eigene Spiegel hat: NGC 2000.0 (NGC und
+// IC mit Typ und Groesse, VII/118) und Sharpless (HII-Regionen, VII/20).
+// Was dabei fehlt: die Stern-Ebene (Wolf-Rayet-Sterne, helle Sterne mit
+// Eigennamen) - die gibt es nur bei SIMBAD. Positionen in NGC 2000.0 sind
+// auf etwa eine Bogenminute gerundet; fuer Beschriftungen reicht das.
+
+// Messier-Nummern stehen in keinem der beiden Kataloge. Zuordnung aus der
+// Namenstabelle VII/118/names; ergaenzt um M 24 (IC 4715) und M 102
+// (NGC 5866). NGC 5195 bleibt der Begleiter von M 51 und behaelt seine Nummer.
+const MESSIER_OF = {
+  NGC1952: 1, NGC7089: 2, NGC5272: 3, NGC6121: 4, NGC5904: 5, NGC6405: 6, NGC6475: 7, NGC6523: 8,
+  NGC6333: 9, NGC6254: 10, NGC6705: 11, NGC6218: 12, NGC6205: 13, NGC6402: 14, NGC7078: 15,
+  NGC6611: 16, NGC6618: 17, NGC6613: 18, NGC6273: 19, NGC6514: 20, NGC6531: 21, NGC6656: 22,
+  NGC6494: 23, IC4715: 24, IC4725: 25, NGC6694: 26, NGC6853: 27, NGC6626: 28, NGC6913: 29,
+  NGC7099: 30, NGC224: 31, NGC221: 32, NGC598: 33, NGC1039: 34, NGC2168: 35, NGC1960: 36, NGC2099:
+  37, NGC1912: 38, NGC7092: 39, NGC2287: 41, NGC1976: 42, NGC1982: 43, NGC2632: 44, NGC2437: 46,
+  NGC2422: 47, NGC2548: 48, NGC4472: 49, NGC2323: 50, NGC5194: 51, NGC7654: 52, NGC5024: 53,
+  NGC6715: 54, NGC6809: 55, NGC6779: 56, NGC6720: 57, NGC4579: 58, NGC4621: 59, NGC4649: 60,
+  NGC4303: 61, NGC6266: 62, NGC5055: 63, NGC4826: 64, NGC3623: 65, NGC3627: 66, NGC2682: 67,
+  NGC4590: 68, NGC6637: 69, NGC6681: 70, NGC6838: 71, NGC6981: 72, NGC6994: 73, NGC628: 74,
+  NGC6864: 75, NGC650: 76, NGC651: 76, NGC1068: 77, NGC2068: 78, NGC1904: 79, NGC6093: 80,
+  NGC3031: 81, NGC3034: 82, NGC5236: 83, NGC4374: 84, NGC4382: 85, NGC4406: 86, NGC4486: 87,
+  NGC4501: 88, NGC4552: 89, NGC4569: 90, NGC4548: 91, NGC6341: 92, NGC2447: 93, NGC4736: 94,
+  NGC3351: 95, NGC3368: 96, NGC3587: 97, NGC4192: 98, NGC4254: 99, NGC4321: 100, NGC5457: 101,
+  NGC5866: 102, NGC581: 103, NGC4594: 104, NGC3379: 105, NGC4258: 106, NGC6171: 107, NGC3556: 108,
+  NGC3992: 109, NGC205: 110,
+};
+// Die Plejaden haben weder NGC- noch IC-Nummer
+const CATALOG_EXTRA = [{ id: "M 45", ra: 56.75, dec: 24.117, otype: "OpC", sizeArcmin: 110 }];
+// Typen aus NGC 2000.0 -> Typ, wie ihn die Anzeige kennt (OTYPE_NAMES). Nicht
+// uebernommen: Einzel- und Mehrfachsterne, Asterismen, Knoten in Galaxien,
+// unsichere und nicht existente Eintraege (*, D*, ***, Ast, Kt, ?, -, PD)
+const NGC2000_OTYPE = { Gx: "G", OC: "OpC", Gb: "GlC", Nb: "Neb", Pl: "PN", "C+N": "C+N" };
+const CATALOG_NEBULA = new Set(["Neb", "C+N", "PN", "HII"]);
+
+/** Datenzeilen einer VizieR-ASU-Antwort (TSV): alles nach der Trennlinie aus Strichen. */
+function asuRows(txt) {
+  const rows = [];
+  let data = false;
+  for (const l of txt.split("\n")) {
+    if (l[0] === "#" || !l.trim()) { data = false; continue; }
+    if (/^-{2,}/.test(l)) { data = true; continue; }
+    if (data) rows.push(l.split("\t").map((x) => x.trim()));
+  }
+  return rows;
+}
+
+/**
+ * Objekte des Feldes aus NGC 2000.0 und Sharpless - gleiche Form wie
+ * querySimbad (id, main, ra, dec, otype, sizeArcmin), damit der Rest der
+ * Erkennung unveraendert weiterlaeuft. Scheitert NGC 2000.0, scheitert die
+ * Abfrage; fehlt nur Sharpless, zaehlt das Uebrige.
+ */
+async function queryCatalogObjects(ra, dec, radiusDeg) {
+  const pos = encodeURIComponent(`${ra.toFixed(5)} ${dec >= 0 ? "+" : ""}${dec.toFixed(5)}`);
+  const cone = `&-c=${pos}&-c.rd=${radiusDeg.toFixed(3)}&-out.add=_RAJ,_DEJ`;
+  const [ngcTxt, shTxt] = await Promise.all([
+    fetchCds("vizier", "/viz-bin/asu-tsv?-source=VII/118/ngc2000" + cone + "&-out=Name,Type,size,mag&-out.max=4000"),
+    fetchCds("vizier", "/viz-bin/asu-tsv?-source=VII/20/catalog" + cone + "&-out=Sh2,Diam&-out.max=400").then((r) => r, () => ""),
+  ]);
+  const out = [];
+  const seen = new Set();
+  const add = (o) => { if (!seen.has(o.id)) { seen.add(o.id); out.push({ ...o, main: o.id }); } };
+  for (const f of asuRows(ngcTxt)) {
+    if (f.length < 5 || f[0] === "" || f[1] === "") continue;
+    const oRa = +f[0], oDec = +f[1];
+    if (!isFinite(oRa) || !isFinite(oDec)) continue;
+    const ic = /^I/.test(f[2]);
+    const num = f[2].replace(/^I\s*/, "").trim().toUpperCase();
+    if (!/^\d+[A-Z]?$/.test(num)) continue;
+    const m = MESSIER_OF[(ic ? "IC" : "NGC") + num];
+    const id = m ? `M ${m}` : `${ic ? "IC" : "NGC"} ${num}`;
+    const key = normObjId(id);
+    const otype = NGC2000_OTYPE[f[3]];
+    // kuratierte Klassiker auch bei unklarem Katalogtyp durchlassen (wie bei SIMBAD)
+    if (!otype && !OBJECT_FACTS[key] && !OBJ_ARCMIN[key]) continue;
+    const size = +f[4];
+    // Groesse: die kuratierte zuerst - NGC 2000.0 ist bei Nebeln grob
+    // (NGC 1999 steht dort mit 16', der Nebel misst 2')
+    add({ id, rank: m ? 0 : ic ? 2 : 1, ra: oRa, dec: oDec, otype: otype || "Neb",
+      sizeArcmin: OBJ_ARCMIN[key] || (size > 0 ? size : 0) });
+  }
+  for (const x of CATALOG_EXTRA) {
+    if (angSep(ra, dec, x.ra, x.dec) <= radiusDeg) add({ ...x, rank: 0 });
+  }
+  for (const f of asuRows(shTxt)) {
+    if (f.length < 4 || f[0] === "" || f[1] === "" || !/^\d+$/.test(f[2])) continue;
+    const oRa = +f[0], oDec = +f[1], diam = +f[3] > 0 ? +f[3] : 0;
+    if (!isFinite(oRa) || !isFinite(oDec)) continue;
+    // Derselbe Nebel steht oft auch als NGC oder IC im Katalog (Sh2-117 =
+    // NGC 7000). Dann zaehlt jener Name, wie bei SIMBAD (Messier vor NGC vor
+    // IC vor Sharpless) - sonst stuenden zwei Namen an derselben Stelle.
+    // Gleich = Mitten naeher als 40 % des kleineren Durchmessers (mind. 4'),
+    // oder ein aehnlich grosser Nebel sitzt in der inneren Haelfte der Region.
+    // Liegt nur ein deutlich kleineres Objekt darin (IC 405 in Sh2-230), ist
+    // die Sharpless-Region der Komplex drumherum: sie bleibt in der Liste,
+    // aber ohne Groesse - sonst wuerde sie zum Hauptobjekt der Infokarte
+    // (bei SIMBAD fehlt die Groesse dieser Regionen ohnehin)
+    let same = false, around = false;
+    for (const o of out) {
+      // nur gegen M/NGC/IC pruefen: zwei Sharpless-Nummern sind nie dasselbe Objekt
+      if (o.rank === 3 || !CATALOG_NEBULA.has(o.otype)) continue;
+      const b = o.sizeArcmin || 0;
+      const base = diam && b ? Math.min(diam, b) : Math.max(diam, b);
+      const d = angSep(oRa, oDec, o.ra, o.dec) * 60;
+      if (d < Math.max(4, 0.4 * base) || (d < 0.25 * diam && b >= 0.3 * diam)) { same = true; break; }
+      if (d < 0.5 * diam) around = true;
+    }
+    if (same) continue;
+    const id = `SH 2-${f[2]}`;
+    add({ id, rank: 3, ra: oRa, dec: oDec, otype: "HII", sizeArcmin: OBJ_ARCMIN[normObjId(id)] || (around ? 0 : diam) });
+  }
+  out.sort((a, b) => b.sizeArcmin - a.sizeArcmin);
+  return out.slice(0, 150);
+}
+
+// Nach einem Ausfall fragt die Erkennung SIMBAD fuenf Minuten lang nicht
+// erneut - sonst wartet jeder weitere Klick wieder auf denselben Ausfall
+let simbadDownAt = 0;
+const SIMBAD_RETRY_MS = 5 * 60 * 1000;
+// SIMBAD antwortet sonst in wenigen Sekunden. Nach SIMBAD_HEAD_MS ohne Antwort
+// laeuft die Ausweichquelle mit an; steht nach SIMBAD_LATE_MS (ab Klick) immer
+// noch nichts von SIMBAD da, gilt ihr Ergebnis. Bis alle SIMBAD-Server
+// endgueltig gescheitert sind, vergeht sonst ueber eine Minute
+const SIMBAD_HEAD_MS = 8000, SIMBAD_LATE_MS = 25000;
+
+/**
+ * Objekte des Feldes: zuerst SIMBAD, bei einem Ausfall die Kataloge bei
+ * VizieR. Rueckgabe { objs, alt } - alt = Ausweichquelle. onAlt meldet den
+ * Moment, in dem die Ausweichquelle anlaeuft (fuer die Statuszeile).
+ * Scheitern beide Wege, gilt der SIMBAD-Fehler.
+ */
+async function queryFieldObjects(ra, dec, radiusDeg, onAlt) {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms, null));
+  const alt = () => queryCatalogObjects(ra, dec, radiusDeg).then((objs) => objs, () => null);
+  const useAlt = (objs) => { simbadDownAt = Date.now(); return { objs, alt: true }; };
+  if (Date.now() - simbadDownAt < SIMBAD_RETRY_MS) {
+    if (onAlt) onAlt();
+    const objs = await alt();
+    if (objs) return useAlt(objs);
+  }
+  // nie abgelehnt: so bleibt eine spaete SIMBAD-Antwort folgenlos, wenn die Ausweichquelle schon gilt
+  const simbad = querySimbad(ra, dec, radiusDeg).then((objs) => ({ objs }), (err) => ({ err }));
+  let altP = null;
+  let r = await Promise.race([simbad, wait(SIMBAD_HEAD_MS)]);
+  if (!r) {
+    if (onAlt) onAlt();
+    altP = alt();
+    const late = wait(SIMBAD_LATE_MS - SIMBAD_HEAD_MS).then(() => altP).then((objs) => (objs ? { objs, late: true } : null));
+    r = await Promise.race([simbad, late]) || await simbad;
+    if (r.late) return useAlt(r.objs);
+  }
+  if (r.err) {
+    if (!r.err.allDown) throw r.err;
+    if (onAlt && !altP) onAlt();
+    const objs = await (altP || alt());
+    if (!objs) throw r.err;
+    return useAlt(objs);
+  }
+  simbadDownAt = 0;
+  return { objs: r.objs, alt: false };
 }
 
 /**

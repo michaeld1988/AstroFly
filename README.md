@@ -63,6 +63,8 @@ Switch to **Pro mode** anytime for every individual control.
   now exports as MP4
 - One image with stars is enough: AstroFly can separate the stars itself
   (simple method for wide fields)
+- **Object names keep working when SIMBAD is down:** if none of the SIMBAD
+  servers answers, the names come from the NGC/IC and Sharpless catalogs
 
 ## 🆕 New in October 2026
 

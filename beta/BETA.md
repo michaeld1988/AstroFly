@@ -7,6 +7,14 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
+## Stand b3 (23.12.2026): Ausweichquelle fuer Objektnamen, zugleich live
+
+Alpha a16 uebernommen und am selben Tag live gestellt (v2026-12-23-2), von
+Michael freigegeben. Antwortet kein SIMBAD-Server, kommen die Objektnamen
+aus NGC 2000.0 und Sharpless bei VizieR. Einzelheiten in `alpha/ALPHA.md`
+(Stand a16). Beta und Live sind in `app.js`, `objectinfo.js`, `style.css`
+und `i18n.js` byteidentisch.
+
 ## Stand b2 (23.12.2026): live gestellt
 
 Der Beta-Stand ist seit dem 23.12.2026 die Live-Version (v2026-12-23-1,
