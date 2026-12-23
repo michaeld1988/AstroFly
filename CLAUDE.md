@@ -253,8 +253,14 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   („Server antworten nicht, liegt nicht an deiner Verbindung“). Lehre: Eine
   Fehlertoleranz für Teilabfragen braucht immer den Fall „alle gescheitert“.
   Der Smoke-Test wertet einen gemeldeten SIMBAD-Ausfall als übersprungen,
-  nicht als Fehler der App. Offen: Eine Ausweichquelle für Objektnamen gibt
-  es nicht (VizieR bei Harvard lief während des Ausfalls weiter)
+  nicht als Fehler der App
+- **Ausweichquelle für Objektnamen (Alpha a16):** `queryFieldObjects` fragt
+  zuerst SIMBAD und holt bei einem Ausfall die Objekte aus NGC 2000.0
+  (VII/118) und Sharpless (VII/20) über `fetchCds("vizier", …)`. Gleiche
+  Rückgabeform wie `querySimbad`, deshalb läuft der Rest der Erkennung
+  unverändert. Details und Lehren in `alpha/ALPHA.md` (Stand a16). Ein
+  ASU-Aufruf mit `-out.add=_RAJ,_DEJ` liefert J2000-Dezimalgrad für jeden
+  Katalog, auch wenn dessen eigene Spalten B1900 oder Stunden/Minuten sind
 - Katalogserver im Browser (Stand Oktober 2026): ESA-Gaia-TAP sendet keinen
   CORS-Header, TAPVizieR sendet ihn doppelt (`*, *`) – beides blockt der
   Browser. Funktionieren: VizieR-ASU (`vizier.cds.unistra.fr/viz-bin/asu-tsv`),

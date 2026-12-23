@@ -122,6 +122,53 @@ async function testChannel(browser, base, channel) {
     check(channel, "Ausfall aller SIMBAD-Server gilt als Fehler, nicht als leeres Feld",
       dn.allFail === "allDown" && dn.slowDown === true && dn.harvard === 1 && dn.tries === 5 && /M\s*42/.test(dn.partial), JSON.stringify(dn));
 
+    // Ausweichquelle (ab Alpha a16): antwortet kein SIMBAD-Server, kommen die Objektnamen aus
+    // NGC 2000.0 und Sharpless bei VizieR. Messier-Nummern werden zugeordnet, Einzelsterne
+    // entfallen, Sharpless-Dubletten bekannter Nebel entfallen, und fuenf Minuten lang wird
+    // SIMBAD nicht erneut gefragt
+    const fb = await page.evaluate(async () => {
+      if (typeof queryFieldObjects !== "function") return { skipped: true };
+      const orig = window.fetchTapCsv, keep = { ...cdsHost }, keepDown = simbadDownAt;
+      const tab = (cols, rows) => cols.join("\t") + "\n" + cols.map(() => "x").join("\t") + "\n" + cols.map(() => "-----").join("\t") + "\n" + rows.map((r) => r.join("\t")).join("\n") + "\n\n";
+      const ngc = "#RESOURCE=yCat_7118\n#Table\tVII_118_ngc2000:\n" + tab(["_RAJ2000", "_DEJ2000", "Name", "Type", "size", "mag"], [
+        ["083.8502", " -5.4500", " 1976", " Nb", " 66.0", " 4.0"], ["083.9002", " -5.2667", " 1982", " Nb", " 20.0", " 9.0"],
+        ["083.8752", " -4.8667", " 1977", " Nb", " 20.0", ""], ["083.8002", " -4.4333", " 1981", " OC", " 25.0", " 4.6"],
+        ["083.9000", " -5.5000", " 1990", " *", "", ""], ["084.2000", " -5.9000", "I 430", " Nb", " 11.0", ""]]);
+      const sh = "#RESOURCE=yCat_7020\n#Table\tVII_20_catalog:\n" + tab(["_RAJ2000", "_DEJ2000", "Sh2", "Diam"], [
+        ["083.727577", " -5.466568", " 281", "  60"], ["083.834046", " -4.800897", " 279", "  20"], ["084.900000", " -4.700000", " 999", "  30"], ["084.900000", " -5.600000", " 998", " 120"]]);
+      let simbad = 0;
+      window.fetchTapCsv = async (url) => {
+        const h = new URL(url).host;
+        if (/simbad/.test(h)) { simbad++; throw new TypeError("Failed to fetch"); }
+        if (!/harvard/.test(h)) throw new TypeError("Failed to fetch");
+        return /VII%2F118|VII\/118/.test(url) ? ngc : sh;
+      };
+      const out = {};
+      try {
+        simbadDownAt = 0;
+        const stages = [];
+        const r1 = await queryFieldObjects(83.82, -5.39, 1, () => stages.push("alt"));
+        out.alt = r1.alt; out.ids = r1.objs.map((o) => `${o.id}:${o.sizeArcmin}`).join(" | "); out.stages = stages.length; out.simbad1 = simbad;
+        const r2 = await queryFieldObjects(83.82, -5.39, 1);
+        out.alt2 = r2.alt; out.simbad2 = simbad - out.simbad1;
+        // ganze Erkennung ueber den Knopf: Quelle, Statuszeile, Hauptobjekt, keine Stern-Marker
+        document.getElementById("btnObjects").click();
+        for (let i = 0; i < 300 && document.getElementById("btnObjects").disabled; i++) await new Promise((r) => setTimeout(r, 100));
+        out.src = state.objSource; out.key = objStatusMsg && objStatusMsg.key; out.main = state.objInfo && state.objInfo.id;
+        out.stars = (state.objChoices || []).filter((o) => o.star).length; out.n = (state.objChoices || []).length;
+        // scheitert auch VizieR, gilt der SIMBAD-Fehler (Ausfall), keine leere Liste
+        window.fetchTapCsv = async () => { throw new TypeError("Failed to fetch"); };
+        simbadDownAt = 0;
+        try { await queryFieldObjects(83.82, -5.39, 1); out.both = "keine Ausnahme"; } catch (e) { out.both = e.allDown === true ? "allDown" : "Fehler ohne Kennung"; }
+      } catch (e) { out.err = e.message; }
+      window.fetchTapCsv = orig; Object.assign(cdsHost, keep); simbadDownAt = keepDown;
+      return out;
+    });
+    check(channel, "Ausweichquelle fuer Objektnamen (NGC 2000.0, Sharpless), wenn SIMBAD ausfaellt",
+      fb.skipped || (!fb.err && fb.alt === true && fb.ids === "M 42:85 | SH 2-999:30 | NGC 1981:25 | M 43:20 | NGC 1977:20 | IC 430:11 | SH 2-998:0" &&
+        fb.stages === 1 && fb.simbad1 > 0 && fb.alt2 === true && fb.simbad2 === 0 && fb.src === "vizier" && fb.key === "objFoundAlt" && fb.main === "M 42" && fb.stars === 0 && fb.n >= 4 && fb.both === "allDown"),
+      fb.skipped ? "noch nicht in diesem Kanal (uebersprungen)" : JSON.stringify(fb));
+
     // Gaia-Abgleich gegen den echten Server
     if (NETWORK) {
       const gaiaRun = async () => {
@@ -152,12 +199,12 @@ async function testChannel(browser, base, channel) {
       await page.evaluate(() => document.getElementById("btnObjects").click());
       await page.waitForFunction(() => !document.getElementById("btnObjects").disabled, null, { timeout: 300000 });
       const ob = await page.evaluate(() => ({ ids: (state.objChoices || []).map((o) => o.id),
-        status: document.getElementById("objStatus").textContent, host: typeof cdsHost !== "undefined" ? cdsHost : null,
+        status: document.getElementById("objStatus").textContent, host: typeof cdsHost !== "undefined" ? cdsHost : null, src: state.objSource || "simbad",
         down: typeof objStatusMsg !== "undefined" && !!objStatusMsg && /^obj(Down|SrvErr|NetErr)$/.test(objStatusMsg.key) }));
       // SIMBAD gehoert nicht zur App. Antwortet keiner der drei Server (wie am 23.12.2026), ist
       // das kein Befund der App - sie muss es nur als Ausfall melden statt als leeres Feld
-      check(channel, "Objekt-Erkennung findet M 42 (SIMBAD oder Spiegel)", ob.ids.includes("M 42") || ob.down,
-        (ob.down ? "SIMBAD nicht erreichbar, als Ausfall gemeldet (uebersprungen) | " : "") +
+      check(channel, "Objekt-Erkennung findet M 42 (SIMBAD, Spiegel oder Ausweichkataloge)", ob.ids.includes("M 42") || ob.down,
+        (ob.down ? "SIMBAD nicht erreichbar, als Ausfall gemeldet (uebersprungen) | " : `Quelle ${ob.src} | `) +
         `${ob.ids.slice(0, 6).join(", ")} | ${ob.status} | Server ${JSON.stringify(ob.host)}`);
     }
 

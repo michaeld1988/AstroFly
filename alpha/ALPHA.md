@@ -11,6 +11,37 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a16 (23.12.2026): Ausweichquelle fuer Objektnamen
+
+Antwortet kein SIMBAD-Server, holt die Objekt-Erkennung die Namen aus zwei
+Katalogen bei VizieR: NGC 2000.0 (NGC und IC mit Typ und Groesse, VII/118)
+und Sharpless (VII/20). `queryFieldObjects` in `objectinfo.js` fragt zuerst
+SIMBAD, laesst nach 8 s ohne Antwort die Kataloge mitlaufen und nimmt deren
+Ergebnis, wenn SIMBAD nach 25 s immer noch schweigt oder endgueltig
+scheitert. Danach wird SIMBAD fuenf Minuten lang nicht erneut gefragt.
+Gemessen im Ausfall vom 23.12.2026: erster Klick 27 s, jeder weitere rund 5 s
+(vorher knapp vier Minuten und eine falsche Meldung).
+
+- Messier-Nummern stehen in keinem der beiden Kataloge: feste Zuordnung
+  `MESSIER_OF` (aus VII/118/names), M 45 als eigener Eintrag.
+- Sharpless-Region = bekannter NGC/IC-Nebel: der NGC/IC-Name zaehlt, wie bei
+  SIMBAD. Umschliesst eine Sharpless-Region nur ein deutlich kleineres Objekt
+  (IC 405 in Sh2-230), bleibt sie in der Liste, aber ohne Groesse - sonst
+  wuerde sie zum Hauptobjekt der Infokarte.
+- Groessen: die kuratierten (`OBJ_ARCMIN`) vor denen aus NGC 2000.0.
+- Was fehlt, solange SIMBAD ausfaellt: die Stern-Ebene (Wolf-Rayet-Sterne,
+  helle Sterne mit Eigennamen). Die Statuszeile sagt das.
+- Die Quellenangabe unter der Infokarte nennt dann VizieR statt SIMBAD
+  (`state.objSource`, wird im Projekt gespeichert).
+- Der VizieR-Spiegel bei Harvard beantwortete am 23.12. etwa jede zweite
+  Anfrage mit einem Datenbankfehler oder einem leeren `#RESOURCE=`; `fetchCds`
+  faengt das ab (naechster Spiegel, zweite Runde). Eine echte leere
+  Trefferliste nennt Katalog und Tabelle.
+
+Geprueft gegen den echten Server an 28 Feldern (u. a. Loewennebel,
+Nordamerika, Iris, Crescent, Pferdekopf, IC 1396, Flaming Star, California,
+Herz und Seele, Cirrus, M 31, M 51, Markarian-Kette, Plejaden).
+
 ## Stand a15 (23.12.2026): SIMBAD-Ausfall richtig melden
 
 Faellt SIMBAD komplett aus, meldet die Objekt-Erkennung den Ausfall der
