@@ -11,6 +11,54 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a17 (23.12.2026): Umzugspaket (Sicherungsdatei, Umzugshinweis)
+
+AstroFly soll auf die eigene Adresse `astrofly.michaeldoehler.com` umziehen.
+Projekte (IndexedDB `astrofly-projects`) und eigene Presets (localStorage)
+haengen im Browser an der Adresse der Seite und kommen nicht von selbst mit.
+Deshalb zwei Bausteine, beide im Abschnitt hinter den Projekten in `app.js`:
+
+**Sicherungsdatei (`.astrofly`)** im Projekte-Tab: "Sicherungsdatei
+speichern" (alle Projekte und eigenen Presets), "Sicherungsdatei laden",
+dazu je Projektkarte "Als Datei".
+
+- Aufbau: 16 Byte Kennung `ASTROFLY-BACKUP\n`, 4 Byte Laenge (uint32 LE),
+  Verzeichnis als JSON, danach die Binaerteile. Bilddateien und Zahlenfelder
+  stehen im Verzeichnis nur als Verweis (`$file`, `$ta`, `$ab`) - kein Base64,
+  und beim Schreiben wie beim Lesen liegt nichts Grosses komplett im Speicher
+  (`Blob` aus Teilen, `file.slice`).
+- Laden schreibt in die IndexedDB und nutzt danach den normalen Weg
+  `loadProject`. Vorhandenes bleibt: Projekte mit gleichem Namen und Datum
+  und Presets mit gleichem Namen werden uebersprungen.
+- Die Datei ist fremde Eingabe: Kennung, Laengen und Verweise werden geprueft
+  (`backupOpen`), ein Vorschaubild muss eine `data:image/`-Adresse sein, und
+  Presets gehen durch `backupCleanPreset` (nur bekannte Regler der gewaehlten
+  Gruppen, nur einfache Werte). Die Regel "Presets tragen nie Gaia-, FITS-
+  oder Bilddaten" gilt damit auch fuer geladene Dateien.
+- Kein `accept` am Datei-Feld: eine eigene Endung sperrt auf Handys die
+  Auswahl. Geprueft wird der Inhalt.
+
+**Umzugshinweis** (`MOVE`, `moveUpdate`), nur an der alten Adresse
+`michaeld1988.github.io`:
+
+- vorher (`MOVE.announce`): wer Projekte oder Presets hat, sieht die neue
+  Adresse und den Knopf fuer die Sicherungsdatei; "Spaeter erinnern" und eine
+  gespeicherte Sicherung vertagen den Hinweis um 14 Tage.
+- nachher: GitHub leitet die alte Adresse um. Die App startet dort aber weiter
+  aus dem Cache des Service Workers (cache-first, und ein umgeleitetes `sw.js`
+  kann ihn nicht ersetzen). Sie erkennt den Umzug daran, dass
+  `sw.js?moved=...` mit `redirect: "manual"` als `opaqueredirect` zurueckkommt,
+  merkt sich das (`astrofly-moved`, gilt dann auch offline) und zeigt:
+  Sicherungsdatei speichern, neue Adresse oeffnen.
+- Der Service Worker laesst Anfragen mit `cache: "no-store"` unberuehrt.
+- Reihenfolge fuer den echten Umzug: erst dieses Paket live, dann in einem Zug
+  GitHub (Settings, Pages, Custom domain) und danach der DNS-Eintrag (CNAME
+  `astrofly` auf `michaeld1988.github.io`), zuletzt "Enforce HTTPS".
+  Wer die Seite vor dem Paket zuletzt besucht hat und keinen Service Worker
+  hat, kommt nach dem Umzug nicht mehr an seine alten Projekte.
+- Die App selbst haengt an keiner Adresse (alle Pfade relativ), sie laeuft
+  unter der neuen Domain ohne Aenderung.
+
 ## Stand a16 (23.12.2026): Ausweichquelle fuer Objektnamen
 
 Antwortet kein SIMBAD-Server, holt die Objekt-Erkennung die Namen aus zwei

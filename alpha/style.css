@@ -772,6 +772,8 @@ button.primary:not(:disabled):hover { border-color: var(--accent); }
 .projinfo small { color: var(--faint); font-size: 11px; }
 .projbtns { display: flex; gap: 6px; margin-top: 3px; }
 .projbtns .secondary { padding: 4px 12px; font-size: 12px; }
+.projbtns .secondary, .projbtns .secondary + .secondary { margin-top: 0; }
+#projBackupTip { margin-top: 16px; }
 
 
 /* ---------- Gefuehrter Einstieg ---------- */
