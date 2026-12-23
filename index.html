@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>AstroFly – 3D flight through astrophotos</title>
-<link rel="stylesheet" href="style.css?v=2026-12-23-2">
+<link rel="stylesheet" href="style.css?v=2026-12-23-3">
 </head>
 <body>
 
@@ -134,6 +134,16 @@
        style="border: 1.5px solid #e8b34b; border-radius: 10px; padding: 10px 14px;
               background: rgba(232,179,75,0.12); color: #f2d9a0;"></p>
 
+    <div id="moveBanner" hidden
+         style="border: 1.5px solid var(--accent-dim); border-radius: 10px; padding: 10px 14px;
+                background: rgba(143,176,255,0.10); margin-bottom: 10px;">
+      <p id="moveText" style="margin: 0 0 8px; font-size: 13px; line-height: 1.45;"></p>
+      <button id="btnMoveBackup" class="secondary" data-i18n="moveBackupBtn">Save backup file</button>
+      <button id="btnMoveOpen" class="secondary" data-i18n="moveOpenBtn" hidden>Open the new address</button>
+      <button id="btnMoveLater" class="secondary" data-i18n="moveLaterBtn" hidden>Remind me later</button>
+      <p class="tip" id="moveStatus" aria-live="polite" style="margin: 8px 0 0;" hidden></p>
+    </div>
+
     <!-- ==================== BILDER ==================== -->
     <section data-tab="projekte">
       <h2 data-i18n="projHead">Projects</h2>
@@ -148,6 +158,12 @@
       <button id="btnProjSave" class="secondary" data-i18n="projSaveBtn">Save current project</button>
       <p class="tip" id="projEmpty" data-i18n="projEmpty">No saved projects yet.</p>
       <div id="projGrid"></div>
+      <p class="tip" id="projBackupTip" data-i18n="projBackupTip">A backup file holds your projects with their images
+      and your own presets in one file. Use it to move to another browser, another device or a
+      new address of AstroFly.</p>
+      <button id="btnProjBackup" class="secondary" data-i18n="projBackupBtn">Save backup file</button>
+      <button id="btnProjImport" class="secondary" data-i18n="projImportBtn">Load backup file</button>
+      <input type="file" id="fileProjImport" multiple hidden>
       <p class="tip" id="projStatus" aria-live="polite"></p>
     </section>
 
@@ -1453,8 +1469,8 @@
 <script src="vendor/mp4-muxer.js"></script>
 <script src="vendor/webm-muxer.js"></script>
 <script src="vendor/UTIF.js"></script>
-<script src="i18n.js?v=2026-12-23-2"></script>
-<script src="objectinfo.js?v=2026-12-23-2"></script>
-<script src="app.js?v=2026-12-23-2"></script>
+<script src="i18n.js?v=2026-12-23-3"></script>
+<script src="objectinfo.js?v=2026-12-23-3"></script>
+<script src="app.js?v=2026-12-23-3"></script>
 </body>
 </html>

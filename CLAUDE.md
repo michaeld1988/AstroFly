@@ -13,7 +13,7 @@ kein Build-Schritt, alles läuft lokal im Browser.
 - Claude ist der alleinige Entwickler; Michael testet, gibt Feedback und
   entscheidet über Releases.
 
-## Kern-Features (Stand: 23. Dezember 2026, live v2026-12-23-2)
+## Kern-Features (Stand: 23. Dezember 2026, live v2026-12-23-3)
 
 **Neu mit v2026-12-23-1 (Beta b1/b2 = Alpha a14/a15 komplett live):**
 Wolken-Objekte (Tiefen-Engine v3), Look-Regler in Lightroom-Gruppen mit
@@ -261,14 +261,17 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   unverändert. Details und Lehren in `alpha/ALPHA.md` (Stand a16). Ein
   ASU-Aufruf mit `-out.add=_RAJ,_DEJ` liefert J2000-Dezimalgrad für jeden
   Katalog, auch wenn dessen eigene Spalten B1900 oder Stunden/Minuten sind
-- **Umzugspaket (Alpha a17, noch nicht in Beta/Live):** Projekte und eigene
+- **Umzugspaket (seit v2026-12-23-3 in allen Kanälen):** Projekte und eigene
   Presets hängen im Browser an der Adresse der Seite. Für den geplanten Umzug
   auf `astrofly.michaeldoehler.com` gibt es die Sicherungsdatei `.astrofly`
   (`backupBuild`, `backupImport` in `app.js`, Knöpfe im Projekte-Tab) und den
   Umzugshinweis (`MOVE`, `moveUpdate`), der nur an der alten Adresse erscheint.
   Aufbau, Prüfungen und die Reihenfolge für den echten Umzug stehen in
   `alpha/ALPHA.md` (Stand a17). Die Domain-Einstellung bei GitHub macht Michael
-  selbst (die Pages-API ist für Sitzungen gesperrt)
+  selbst (die Pages-API ist für Sitzungen gesperrt). Sobald der Umzug
+  abgeschlossen ist und die Ankündigung nicht mehr gebraucht wird, bleibt der
+  Hinweis für Nachzügler an der alten Adresse stehen; `MOVE.announce` steuert
+  nur die Ankündigung vor dem Umzug
 - Katalogserver im Browser (Stand Oktober 2026): ESA-Gaia-TAP sendet keinen
   CORS-Header, TAPVizieR sendet ihn doppelt (`*, *`) – beides blockt der
   Browser. Funktionieren: VizieR-ASU (`vizier.cds.unistra.fr/viz-bin/asu-tsv`),

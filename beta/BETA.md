@@ -7,6 +7,16 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
+## Stand b4 (23.12.2026): Umzugspaket, zugleich live
+
+Alpha a17 uebernommen und am selben Tag live gestellt (v2026-12-23-3), von
+Michael freigegeben. Neu: die Sicherungsdatei `.astrofly` fuer Projekte und
+eigene Presets (Projekte-Tab) und der Umzugshinweis an der alten Adresse,
+als Vorbereitung fuer den Umzug auf `astrofly.michaeldoehler.com`.
+Einzelheiten und die Reihenfolge fuer den echten Umzug in `alpha/ALPHA.md`
+(Stand a17). Beta und Live sind in `app.js`, `objectinfo.js`, `style.css`
+und `i18n.js` byteidentisch.
+
 ## Stand b3 (23.12.2026): Ausweichquelle fuer Objektnamen, zugleich live
 
 Alpha a16 uebernommen und am selben Tag live gestellt (v2026-12-23-2), von

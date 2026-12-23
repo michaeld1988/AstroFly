@@ -65,6 +65,9 @@ Switch to **Pro mode** anytime for every individual control.
   (simple method for wide fields)
 - **Object names keep working when SIMBAD is down:** if none of the SIMBAD
   servers answers, the names come from the NGC/IC and Sharpless catalogs
+- **Backup file for projects:** save all projects with their images and your
+  own presets in one `.astrofly` file and load it in another browser, on
+  another device or at a new address of AstroFly
 
 ## 🆕 New in October 2026
 
