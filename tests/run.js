@@ -423,7 +423,7 @@ async function testChannel(browser, base, channel) {
       swc.prefix && swc.others.length === 0 && swc.name === swc.wantName && swc.controlled && swc.shell === 1 && swc.icons && (swc.foreign === null || swc.foreign.length === 0),
       JSON.stringify(swc));
 
-    if (channel === "alpha") {
+    {
       // --- Sicherungsdatei: Projekte und eigene Presets als Datei, hin und zurueck
       const bk = await page.evaluate(async () => {
         const sha = async (blob) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))]
@@ -583,6 +583,9 @@ async function testChannel(browser, base, channel) {
         viaUi.n === 2 && viaUi.bytesOk && viaUi.presets === 2 && viaUi.loaded, JSON.stringify(viaUi));
 
       // --- Umzugshinweis: nur an der alten Adresse, vorher als Ankuendigung, nachher mit dem Weg zur neuen
+      // die neue Adresse behaelt den Kanal: Root ohne Zusatz, beta/ und alpha/ mit
+      const mvSub = channel === "root" ? "" : channel + "/";
+      const mvAddr = "astrofly.michaeldoehler.com" + (mvSub ? "/" + channel : "");
       const mv = await (async () => {
         const out = {};
         const snap = () => page.evaluate(() => ({ kind: moveKind, shown: !$("moveBanner").hidden, text: $("moveText").textContent,
@@ -628,7 +631,7 @@ async function testChannel(browser, base, channel) {
       })();
       check(channel, "Umzugshinweis: nur an der alten Adresse, Ankuendigung laesst sich vertagen",
         mv.table === ",,soon,,done,doneEmpty" && !mv.elsewhere.shown && mv.soon.kind === "soon" && mv.soon.shown && mv.soon.backup && mv.soon.later && !mv.soon.open &&
-        mv.soon.text.includes("astrofly.michaeldoehler.com/alpha") && mv.target === "https://astrofly.michaeldoehler.com/alpha/" && !mv.snoozed.shown && !mv.snoozedStill.shown,
+        mv.soon.text.includes(mvAddr + ".") && mv.target === "https://astrofly.michaeldoehler.com/" + mvSub && !mv.snoozed.shown && !mv.snoozedStill.shown,
         JSON.stringify({ tabelle: mv.table, fremd: mv.elsewhere.shown, vorher: mv.soon, ziel: mv.target, vertagt: !mv.snoozed.shown, bleibtZu: !mv.snoozedStill.shown }));
       check(channel, "Umzugshinweis: Weiterleitung der alten Adresse wird durch den Service Worker hindurch erkannt",
         mv.probe.controlled && mv.probe.moved === true && mv.done.kind === "done" && mv.done.shown && mv.done.backup && mv.done.open && !mv.done.later &&

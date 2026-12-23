@@ -10545,6 +10545,7 @@ async function saveProject() {
     projStatus(t("projSaved", name));
     $("projName").value = "";
     rebuildProjectList();
+    moveUpdate(false);
   } catch (err) {
     console.error(err);
     projStatus(t("projSaveErr", err && err.name === "QuotaExceededError" ? t("projQuota") : (err.message || "")), true);
@@ -10648,6 +10649,7 @@ async function deleteProject(id) {
     tx.onerror = () => reject(tx.error);
   });
   rebuildProjectList();
+  moveUpdate(false);
 }
 
 async function rebuildProjectList() {
@@ -10689,7 +10691,17 @@ async function rebuildProjectList() {
       bDel.textContent = t("projDeleteSure");
       setTimeout(() => { bDel.dataset.arm = ""; bDel.textContent = "\u2715"; }, 3000);
     });
+    const bFile = document.createElement("button");
+    bFile.className = "secondary";
+    bFile.textContent = t("projExportBtn");
+    bFile.title = t("projExportTitle");
+    bFile.addEventListener("click", async () => {
+      projStatus(t("projBackupBusy"));
+      const r = await backupSave([m.id]);
+      projStatus(r.msg, !r.ok);
+    });
     row.appendChild(bLoad);
+    row.appendChild(bFile);
     row.appendChild(bDel);
     info.appendChild(nm);
     info.appendChild(dt);
@@ -10704,6 +10716,410 @@ async function rebuildProjectList() {
 $("btnProjSave").addEventListener("click", saveProject);
 rebuildProjectList();
 I18N.onChange.push(rebuildProjectList);
+
+// ------------------------------------------------- Sicherungsdatei (.astrofly)
+// Projekte und eigene Presets liegen im Browser und haengen an der Adresse
+// der Seite. Die Sicherungsdatei traegt sie in einen anderen Browser, auf
+// ein anderes Geraet oder zu einer neuen Adresse von AstroFly. Aufbau:
+//   16 Byte  Kennung "ASTROFLY-BACKUP\n"
+//    4 Byte  Laenge des Verzeichnisses (uint32, little endian)
+//   Verzeichnis als JSON (UTF-8)
+//   Binaerteile hintereinander (Bilddateien, Zahlenfelder)
+// Im Verzeichnis stehen Bilddateien und Zahlenfelder nur als Verweis auf
+// ihren Binaerteil: kein Base64, und grosse Bilder muessen weder beim
+// Schreiben noch beim Lesen komplett im Arbeitsspeicher liegen.
+// Die Datei verlaesst den Rechner nur, wenn der Nutzer sie selbst weitergibt.
+const BACKUP_MAGIC = "ASTROFLY-BACKUP\n";
+const BACKUP_VERSION = 1;
+const BACKUP_HEAD = 20;
+const BACKUP_TYPED = { Float32Array, Float64Array, Int8Array, Uint8Array, Uint8ClampedArray,
+  Int16Array, Uint16Array, Int32Array, Uint32Array };
+
+/** Wert -> JSON-faehige Form; Dateien und Zahlenfelder wandern nach parts. */
+function backupPack(v, parts) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : { $num: String(v) };
+  if (v === null || typeof v !== "object") return v;
+  if (v instanceof Blob) {
+    parts.push(v);
+    const o = { $file: parts.length - 1, type: v.type || "" };
+    if (typeof v.name === "string") { o.name = v.name; o.lastModified = v.lastModified || 0; }
+    return o;
+  }
+  if (ArrayBuffer.isView(v)) {
+    const ctor = v.constructor.name;
+    if (!BACKUP_TYPED[ctor]) throw new Error("unsupported data type " + ctor);
+    parts.push(new Blob([v]));
+    return { $ta: parts.length - 1, ctor };
+  }
+  if (v instanceof ArrayBuffer) { parts.push(new Blob([v])); return { $ab: parts.length - 1 }; }
+  if (v instanceof Date) return { $date: v.getTime() };
+  if (v instanceof Map) return { $map: [...v].map(([k, x]) => [backupPack(k, parts), backupPack(x, parts)]) };
+  if (v instanceof Set) return { $set: [...v].map((x) => backupPack(x, parts)) };
+  if (Array.isArray(v)) return v.map((x) => backupPack(x, parts));
+  const out = {};
+  let esc = false;
+  for (const [k, x] of Object.entries(v)) {
+    if (k[0] === "$") esc = true;
+    out[k] = backupPack(x, parts);
+  }
+  // eigene Schluessel mit "$" duerfen nie mit den Verweisen verwechselt werden
+  return esc ? { $obj: out } : out;
+}
+
+/** Umkehrung von backupPack; src.part(i, type) liefert den Binaerteil i. */
+async function backupUnpack(v, src) {
+  if (v === null || typeof v !== "object") return v;
+  const sub = (x) => (x === null || typeof x !== "object" ? x : backupUnpack(x, src));
+  if (Array.isArray(v)) {
+    const out = new Array(v.length);
+    for (let i = 0; i < v.length; i++) out[i] = await sub(v[i]);
+    return out;
+  }
+  const plain = async (o) => {
+    const out = {};
+    for (const [k, x] of Object.entries(o)) {
+      if (k === "__proto__") continue;
+      out[k] = await sub(x);
+    }
+    return out;
+  };
+  if ("$obj" in v) return plain(v.$obj || {});
+  if ("$num" in v) return Number(v.$num);
+  if ("$date" in v) return new Date(v.$date);
+  if ("$file" in v) {
+    const blob = src.part(v.$file, typeof v.type === "string" ? v.type : "");
+    if (typeof v.name !== "string") return blob;
+    return new File([blob], v.name, { type: blob.type, lastModified: v.lastModified || Date.now() });
+  }
+  if ("$ta" in v) {
+    const Ctor = Object.prototype.hasOwnProperty.call(BACKUP_TYPED, v.ctor) ? BACKUP_TYPED[v.ctor] : null;
+    if (!Ctor) throw new Error("unknown data type");
+    return new Ctor(await src.part(v.$ta, "").arrayBuffer());
+  }
+  if ("$ab" in v) return src.part(v.$ab, "").arrayBuffer();
+  if ("$map" in v) {
+    const m = new Map();
+    for (const [k, x] of v.$map) m.set(await sub(k), await sub(x));
+    return m;
+  }
+  if ("$set" in v) {
+    const s = new Set();
+    for (const x of v.$set) s.add(await sub(x));
+    return s;
+  }
+  return plain(v);
+}
+
+/**
+ * Baut die Sicherungsdatei. opts.ids: nur diese Projekte (sonst alle),
+ * opts.presets: eigene Presets mitnehmen.
+ * @returns {Promise<{blob: Blob, projects: number, presets: number, name: string}>}
+ */
+async function backupBuild(opts = {}) {
+  let metas = [], datas = [], keys = [];
+  try {
+    const db = await projectDb();
+    const tx = db.transaction(["meta", "data"]);
+    [metas, datas, keys] = await Promise.all([
+      idbReq(tx.objectStore("meta").getAll()),
+      idbReq(tx.objectStore("data").getAll()),
+      idbReq(tx.objectStore("data").getAllKeys()),
+    ]);
+  } catch (err) {
+    // ohne IndexedDB (z. B. Privatmodus) gibt es keine Projekte - Presets gehen trotzdem
+    if (opts.ids) throw err;
+  }
+  const dataById = new Map(keys.map((k, i) => [k, datas[i]]));
+  if (opts.ids) metas = metas.filter((m) => opts.ids.includes(m.id));
+  metas.sort((a, b) => a.date - b.date);
+  const parts = [];
+  const projects = [];
+  for (const m of metas) {
+    const d = dataById.get(m.id);
+    if (!d) continue;
+    const { id, ...meta } = m;   // die Id vergibt der Zielbrowser neu
+    projects.push({ meta: backupPack(meta, parts), data: backupPack(d, parts) });
+  }
+  const presets = opts.presets ? userPresets() : null;
+  const ver = /[?&]v=([^&]+)/.exec((document.querySelector('script[src*="app.js"]') || {}).src || "");
+  const manifest = {
+    format: "astrofly-backup",
+    version: BACKUP_VERSION,
+    created: new Date().toISOString(),
+    app: ver ? ver[1] : "",
+    projects,
+    presets,
+    parts: parts.map((p) => p.size),
+  };
+  const json = new TextEncoder().encode(JSON.stringify(manifest));
+  const head = new Uint8Array(BACKUP_HEAD);
+  head.set(new TextEncoder().encode(BACKUP_MAGIC));
+  new DataView(head.buffer).setUint32(16, json.length, true);
+  return {
+    blob: new Blob([head, json, ...parts], { type: "application/octet-stream" }),
+    projects: projects.length,
+    presets: presets ? Object.keys(presets).length : 0,
+    name: metas.length ? metas[metas.length - 1].name : "",
+  };
+}
+
+/** Prueft Kennung, Verzeichnis und Laenge einer Sicherungsdatei. */
+async function backupOpen(file) {
+  const bad = (key) => Object.assign(new Error(key), { i18n: key });
+  if (file.size < BACKUP_HEAD) throw bad("projImportBad");
+  const head = new Uint8Array(await file.slice(0, BACKUP_HEAD).arrayBuffer());
+  if (new TextDecoder().decode(head.subarray(0, 16)) !== BACKUP_MAGIC) throw bad("projImportBad");
+  const len = new DataView(head.buffer).getUint32(16, true);
+  if (BACKUP_HEAD + len > file.size) throw bad("projImportCut");
+  let man;
+  try { man = JSON.parse(await file.slice(BACKUP_HEAD, BACKUP_HEAD + len).text()); } catch { throw bad("projImportBad"); }
+  if (!man || man.format !== "astrofly-backup" || !Array.isArray(man.projects) || !Array.isArray(man.parts)) throw bad("projImportBad");
+  if (!(man.version <= BACKUP_VERSION)) throw bad("projImportNewer");
+  const offs = [];
+  let off = BACKUP_HEAD + len;
+  for (const s of man.parts) {
+    if (!Number.isSafeInteger(s) || s < 0) throw bad("projImportBad");
+    offs.push(off);
+    off += s;
+  }
+  if (off !== file.size) throw bad("projImportCut");
+  return {
+    man,
+    part(i, type) {
+      if (!Number.isInteger(i) || i < 0 || i >= offs.length) throw bad("projImportBad");
+      return file.slice(offs[i], offs[i] + man.parts[i], type || "");
+    },
+  };
+}
+
+/** Ein eigenes Preset aus einer Sicherungsdatei: nur bekannte Regler, nur einfache Werte. */
+function backupCleanPreset(p) {
+  if (!p || typeof p !== "object" || !p.values || typeof p.values !== "object" || !Array.isArray(p.groups)) return null;
+  const groups = p.groups.filter((g) => Object.prototype.hasOwnProperty.call(USER_PRESET_GROUPS, g));
+  const allowed = new Set(groups.flatMap((g) => USER_PRESET_GROUPS[g]));
+  const values = {};
+  for (const [id, v] of Object.entries(p.values)) {
+    if (!allowed.has(id)) continue;
+    if (typeof v === "boolean" || typeof v === "number") values[id] = v;
+    else if (typeof v === "string") values[id] = v.slice(0, 200);
+  }
+  const aspect = groups.includes("format") && typeof p.aspect === "string" && /^[\w:.]{1,12}$/.test(p.aspect) ? p.aspect : null;
+  return groups.length ? { groups, values, aspect } : null;
+}
+
+/**
+ * Liest eine Sicherungsdatei in diesen Browser ein. Vorhandenes bleibt
+ * unberuehrt: Projekte mit gleichem Namen und Datum sowie Presets mit
+ * gleichem Namen werden uebersprungen.
+ */
+async function backupImport(file) {
+  const src = await backupOpen(file);
+  const res = { added: 0, skipped: 0, presets: 0 };
+  if (src.man.projects.length) {
+    const db = await projectDb();
+    const have = new Set((await idbReq(db.transaction("meta").objectStore("meta").getAll()))
+      .map((m) => m.name + "\n" + m.date));
+    for (const p of src.man.projects) {
+      if (!p || typeof p !== "object") throw Object.assign(new Error("projImportBad"), { i18n: "projImportBad" });
+      const raw = (await backupUnpack(p.meta, src)) || {};
+      const str = (s) => (typeof s === "string" ? s.slice(0, 300) : null);
+      const meta = {
+        name: str(raw.name) || "AstroFly",
+        date: Number.isFinite(raw.date) ? raw.date : Date.now(),
+        // nur eingebettete Vorschaubilder - nie eine Adresse, die der Browser abrufen wuerde
+        thumb: typeof raw.thumb === "string" && raw.thumb.startsWith("data:image/") ? raw.thumb : "",
+        starlessName: str(raw.starlessName),
+        starsName: str(raw.starsName),
+      };
+      const key = meta.name + "\n" + meta.date;
+      if (have.has(key)) { res.skipped++; continue; }
+      const data = await backupUnpack(p.data, src);
+      if (!data || !data.files || !(data.files.starless instanceof Blob) ||
+          !data.controls || typeof data.controls !== "object" || !data.extra || typeof data.extra !== "object") {
+        throw Object.assign(new Error("projImportBad"), { i18n: "projImportBad" });
+      }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(["meta", "data"], "readwrite");
+        const rq = tx.objectStore("meta").add(meta);
+        rq.onsuccess = () => tx.objectStore("data").put(data, rq.result);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+      have.add(key);
+      res.added++;
+    }
+  }
+  if (src.man.presets && typeof src.man.presets === "object") {
+    const all = userPresets();
+    for (const [name, p] of Object.entries(src.man.presets)) {
+      if (name === "__proto__" || !name || name.length > 200) continue;
+      if (Object.prototype.hasOwnProperty.call(all, name)) continue;
+      const clean = backupCleanPreset(p);
+      if (!clean) continue;
+      all[name] = clean;
+      res.presets++;
+    }
+    if (res.presets) {
+      localStorage.setItem(UP_KEY, JSON.stringify(all));
+      rebuildUserPresetList();
+    }
+  }
+  return res;
+}
+
+function backupErrText(err, key) {
+  if (err && err.i18n) return t(err.i18n);
+  return t(key, err && err.name === "QuotaExceededError" ? t("projQuota") : ((err && err.message) || ""));
+}
+
+/** Sicherungsdatei schreiben und zum Speichern anbieten; ids = nur diese Projekte. */
+async function backupSave(ids) {
+  try {
+    const b = await backupBuild(ids ? { ids } : { presets: true });
+    if (!b.projects && !b.presets) return { ok: false, msg: t("projBackupNone") };
+    const clean = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().slice(0, 80) || "AstroFly";
+    const day = new Date().toISOString().slice(0, 10);
+    saveBlob(b.blob, ids ? clean(b.name) + ".astrofly" : `AstroFly-backup-${day}.astrofly`);
+    const mb = b.blob.size / 1048576;
+    const mbTxt = (mb < 10 ? mb.toFixed(1) : String(Math.round(mb))).replace(".", I18N.lang === "de" ? "," : ".");
+    return { ok: true, msg: ids ? t("projExportDone", b.name) : t("projBackupDone", b.projects, b.presets, mbTxt) };
+  } catch (err) {
+    console.error(err);
+    return { ok: false, msg: backupErrText(err, "projBackupErr") };
+  }
+}
+
+$("btnProjBackup").addEventListener("click", async () => {
+  projStatus(t("projBackupBusy"));
+  const r = await backupSave(null);
+  projStatus(r.msg, !r.ok);
+});
+$("btnProjImport").addEventListener("click", () => $("fileProjImport").click());
+$("fileProjImport").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  projStatus(t("projImporting"));
+  const sum = { added: 0, skipped: 0, presets: 0 };
+  let failed = null;
+  for (const f of files) {
+    try {
+      const r = await backupImport(f);
+      sum.added += r.added; sum.skipped += r.skipped; sum.presets += r.presets;
+    } catch (err) {
+      console.error(err);
+      failed = backupErrText(err, "projImportErr");
+      break;
+    }
+  }
+  await rebuildProjectList();
+  if (failed) projStatus(failed, true);
+  else projStatus(t("projImportDone", sum.added, sum.skipped, sum.presets));
+  moveUpdate(false);
+});
+
+// ------------------------------------------------- Umzug auf die neue Adresse
+// AstroFly zieht von michaeld1988.github.io/AstroFly/ auf eine eigene Adresse
+// um. Projekte und Presets haengen im Browser an der alten Adresse und kommen
+// nicht von selbst mit. Der Hinweis erscheint nur an der alten Adresse:
+//   vorher  - wer Projekte oder Presets hat, bekommt die Sicherungsdatei angeboten
+//   nachher - die alte Adresse leitet um, die App startet dort aber weiter aus
+//             dem Offline-Speicher (Service Worker): letzte Gelegenheit, die
+//             Sicherungsdatei zu holen, dazu der Weg zur neuen Adresse
+// Erkannt wird der Umzug daran, dass eine eigene Datei an der alten Adresse
+// nicht mehr ausgeliefert, sondern weitergeleitet wird.
+const MOVE = {
+  oldHost: "michaeld1988.github.io",
+  oldBase: "/AstroFly/",
+  newHome: "https://astrofly.michaeldoehler.com/",
+  announce: true,      // schon vor dem Umzug auf die neue Adresse hinweisen
+  snoozeDays: 14,
+};
+const MOVE_SNOOZE_KEY = "astrofly-move-snooze";
+const MOVE_SEEN_KEY = "astrofly-moved";
+let moveKind = null;
+
+function moveTargetUrl() {
+  const p = location.pathname;
+  const rest = p.startsWith(MOVE.oldBase) ? p.slice(MOVE.oldBase.length) : "";
+  return MOVE.newHome + rest.replace(/index\.html$/, "");
+}
+
+/** Leitet die alte Adresse schon um? true, false oder null (unklar, z. B. offline). */
+async function moveProbe() {
+  try {
+    const res = await fetch("sw.js?moved=" + Date.now(), { cache: "no-store", redirect: "manual" });
+    if (res.type === "opaqueredirect") return true;
+    return res.ok ? false : null;
+  } catch {
+    return null;
+  }
+}
+
+function moveBannerKind({ onOldHost, moved, hasData, snoozeUntil, now }) {
+  if (!onOldHost) return null;
+  if (moved) return hasData ? "done" : "doneEmpty";
+  if (!MOVE.announce || !hasData) return null;
+  return now < snoozeUntil ? null : "soon";
+}
+
+function moveRender() {
+  const box = $("moveBanner");
+  box.hidden = !moveKind;
+  if (!moveKind) return;
+  const addr = moveTargetUrl().replace(/^https?:\/\//, "").replace(/\/$/, "");
+  $("moveText").textContent = t({ soon: "moveSoon", done: "moveDone", doneEmpty: "moveDoneEmpty" }[moveKind], addr);
+  $("btnMoveBackup").hidden = moveKind === "doneEmpty";
+  $("btnMoveOpen").hidden = moveKind === "soon";
+  $("btnMoveLater").hidden = moveKind !== "soon";
+}
+
+async function moveUpdate(probe) {
+  const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const onOldHost = location.hostname === MOVE.oldHost;
+  let moved = false, hasData = false;
+  if (onOldHost) {
+    moved = lsGet(MOVE_SEEN_KEY) === "1";
+    if (probe) {
+      const r = await moveProbe();
+      if (r !== null) {
+        moved = r;
+        try { if (r) localStorage.setItem(MOVE_SEEN_KEY, "1"); else localStorage.removeItem(MOVE_SEEN_KEY); } catch { /* egal */ }
+      }
+    }
+    let n = Object.keys(userPresets()).length;
+    try {
+      const db = await projectDb();
+      n += await idbReq(db.transaction("meta").objectStore("meta").count());
+    } catch { /* kein IndexedDB: dann zaehlen nur die Presets */ }
+    hasData = n > 0;
+  }
+  moveKind = moveBannerKind({ onOldHost, moved, hasData, snoozeUntil: Number(lsGet(MOVE_SNOOZE_KEY)) || 0, now: Date.now() });
+  moveRender();
+}
+
+function moveSnooze() {
+  try { localStorage.setItem(MOVE_SNOOZE_KEY, String(Date.now() + MOVE.snoozeDays * 86400000)); } catch { /* egal */ }
+}
+
+$("btnMoveBackup").addEventListener("click", async () => {
+  const st = $("moveStatus");
+  st.hidden = false;
+  st.classList.remove("error");
+  st.textContent = t("projBackupBusy");
+  const r = await backupSave(null);
+  st.textContent = r.msg;
+  st.classList.toggle("error", !r.ok);
+  // vor dem Umzug reicht die Erinnerung danach fuer eine Weile - der Hinweis
+  // selbst bleibt bis zum naechsten Start stehen, damit die Meldung lesbar ist
+  if (r.ok && moveKind === "soon") moveSnooze();
+});
+$("btnMoveOpen").addEventListener("click", () => { location.href = moveTargetUrl(); });
+// sofort schliessen, nicht erst nach der Rueckfrage bei der Datenbank
+$("btnMoveLater").addEventListener("click", () => { moveSnooze(); moveKind = null; moveRender(); });
+I18N.onChange.push(moveRender);
+moveUpdate(true);
 
 // ------------------------------------------------- Szenario-Tab (Wegpunkte)
 

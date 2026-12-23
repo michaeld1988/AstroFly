@@ -1,6 +1,6 @@
 // AstroFly Beta - Service Worker: App-Huelle offline vorhalten
 // VERSION wird bei jedem Deploy zusammen mit den ?v=-Marken hochgezaehlt
-const VERSION = "2026-12-23-b3";
+const VERSION = "2026-12-23-b4";
 const SHELL = "astrofly-beta-shell-" + VERSION;
 const LIBS = "astrofly-beta-libs";
 const SHELL_FILES = [
@@ -34,6 +34,9 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
+  // Ausdruecklich ungecachte Anfragen (z. B. die Umzugs-Pruefung der App) gehen
+  // direkt ins Netz - cache-first wuerde eine Weiterleitung sonst verdecken
+  if (req.cache === "no-store") return;
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {
     // App-Huelle: Cache zuerst, Netz als Reserve; Navigation offline -> index.html
