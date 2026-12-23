@@ -25,6 +25,6 @@ stamp_channel() {
   echo "${dir:-root/}: ${mark}"
 }
 
-stamp_channel ""       index.html app.js i18n.js objectinfo.js style.css vendor demo
+stamp_channel ""       index.html app.js i18n.js objectinfo.js style.css vendor demo sw.js manifest.webmanifest icons
 stamp_channel "beta/"  beta
 stamp_channel "alpha/" alpha

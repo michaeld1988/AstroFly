@@ -196,12 +196,16 @@ const cdsHost = { simbad: 0, vizier: 0 }; // Index des zuletzt erreichbaren Serv
 async function fetchCds(service, path, timeoutMs = 45000) {
   const hosts = CDS_MIRRORS[service];
   let lastErr;
+  // Server, die bei dieser Abfrage ins Zeitlimit liefen: in der zweiten Runde
+  // nicht noch einmal 45 s abwarten (dieselbe Abfrage antwortet dann auch nicht)
+  const slow = new Set();
   // zwei Runden ueber alle Server: die zweite faengt kurze Aussetzer ab
   for (let round = 0; round < 2; round++) {
     if (round) await new Promise((r) => setTimeout(r, 1500));
     const first = cdsHost[service];
     for (let k = 0; k < hosts.length; k++) {
       const idx = (first + k) % hosts.length;
+      if (slow.has(idx)) continue;
       try {
         const txt = await fetchTapCsv(hosts[idx] + path, timeoutMs, 1);
         // Fehlerseiten kommen als HTML, Daten nie
@@ -217,13 +221,15 @@ async function fetchCds(service, path, timeoutMs = 45000) {
         cdsHost[service] = idx;
         return txt;
       } catch (e) {
+        if (e.timeout) slow.add(idx);
         // Zeitlimit auch beim letzten Server: nicht noch eine Runde warten
-        if (e.timeout && k === hosts.length - 1) throw e;
+        if (e.timeout && k === hosts.length - 1) throw Object.assign(e, { allDown: true });
         lastErr = e;
       }
     }
   }
-  throw lastErr;
+  // allDown: kein einziger Server hat geliefert (Ausfall dort oder keine Verbindung hier)
+  throw Object.assign(lastErr, { allDown: true });
 }
 
 function normObjId(id) {
@@ -337,8 +343,13 @@ async function querySimbad(ra, dec, radiusDeg) {
       `AND b.otype_txt IN (${EXT_OTYPES}) ` + catFilter, 80),
     simbadConeUrl(fields, ra, dec, radiusDeg, namedFilter, 20),
   ];
+  // Eine gescheiterte Teilabfrage kostet nur ihren Anteil. Scheitern aber alle
+  // drei, ist das ein Ausfall der Server und KEINE leere Trefferliste - sonst
+  // hiesse es "keine Objekte in diesem Feld", obwohl niemand geantwortet hat
+  let failed = 0, failErr = null;
   const parts = await Promise.all(urls.map((u) =>
-    fetchCds("simbad", u).then((r) => r, () => "")));
+    fetchCds("simbad", u).then((r) => r, (e) => { failed++; failErr = e; return ""; })));
+  if (failed === urls.length) throw failErr;
   const CAT_RANK = { M: 0, NGC: 1, IC: 2, "SH2-": 3 };
   const byMain = new Map(); // main_id -> Objekt mit bestem Katalog-Alias
   for (const part of parts) {

@@ -9694,7 +9694,11 @@ $("btnObjects").addEventListener("click", async () => {
       setObjStatus("objFound", items.length, state.objInfo.id);
     }
   } catch (e) {
-    if (e.server) setObjStatus("objSrvErr", e.status); else setObjStatus("objNetErr");
+    // Antwortet kein einziger Server, liegt es fast immer an einem Ausfall dort:
+    // nicht die Verbindung des Nutzers verdaechtigen (ausser er ist erkennbar offline)
+    if (e.server) setObjStatus("objSrvErr", e.status);
+    else if (e.allDown && navigator.onLine !== false) setObjStatus("objDown");
+    else setObjStatus("objNetErr");
   }
   stageToast(null);
   $("btnObjects").disabled = !state.wcs;

@@ -11,6 +11,13 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a15 (23.12.2026): SIMBAD-Ausfall richtig melden
+
+Faellt SIMBAD komplett aus, meldet die Objekt-Erkennung den Ausfall der
+Server (`objDown`), statt nach knapp vier Minuten "keine Objekte in diesem
+Feld" zu behaupten. `fetchCds` wartet einen Server im Zeitlimit in derselben
+Abfrage kein zweites Mal ab. Gleichzeitig in Beta (b2) und live.
+
 ## Stand a8: Wolken-Objekte (Tiefen-Engine v3)
 
 Ersetzt die Schichten-Tiefe (Multiplane), die den Nebel in Ringe zerschnitt.
