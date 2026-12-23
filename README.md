@@ -41,6 +41,29 @@ pick one of eight one-click style presets (3 for nebulae, 3 for galaxies,
 2 for star clusters), choose duration and aspect ratio, export – done.
 Switch to **Pro mode** anytime for every individual control.
 
+## 🆕 New in December 2026
+
+- **New depth engine (cloud objects):** the nebula is split into separate
+  clouds, each with its own depth. Clouds keep their shape and move against
+  each other, dark clouds float in front of the glow behind them. More
+  parallax without stretching the image; two new flight presets (deep orbit,
+  deep dive)
+- **Look controls grouped like in Lightroom:** Light, Color, Effects,
+  Detail, Optics. New: color temperature and tint, lifted blacks, split
+  tone, depth haze, halation, anamorphic flares, letterbox bars, nebula
+  flow, reddening behind dust, starlight on the nebula, and a 35 mm film
+  look preset
+- **Title card:** the object name fades in at the start of the video like a
+  film title, in landscape and portrait
+- **Camera:** inertia in flight plans, two new easing curves, cuts between
+  waypoints, four new story presets
+- **Install as an app:** AstroFly can be installed (PWA) and keeps working
+  offline after the first visit; only catalog queries need the internet
+- **Export:** colors in the file match the preview (BT.709), and 21:9 in 4K
+  now exports as MP4
+- One image with stars is enough: AstroFly can separate the stars itself
+  (simple method for wide fields)
+
 ## 🆕 New in October 2026
 
 - **Galaxies spin in 3D:** galaxies are detected automatically (several per

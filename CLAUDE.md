@@ -13,7 +13,22 @@ kein Build-Schritt, alles läuft lokal im Browser.
 - Claude ist der alleinige Entwickler; Michael testet, gibt Feedback und
   entscheidet über Releases.
 
-## Kern-Features (Stand: 7. Oktober 2026, live v2026-10-07-1)
+## Kern-Features (Stand: 23. Dezember 2026, live v2026-12-23-1)
+
+**Neu mit v2026-12-23-1 (Beta b1/b2 = Alpha a14/a15 komplett live):**
+Wolken-Objekte (Tiefen-Engine v3), Look-Regler in Lightroom-Gruppen mit
+Temperatur/Toenung/Split-Tone/Halation/anamorphen Flares, Titelkarte,
+Kamera-Traegheit und Schnitte im Flugplan, PWA (Manifest + Service Worker,
+offline nutzbar), Export-Farbwandlung BT.709, Sterntrennung aus einem Bild.
+Seitdem sind Root, `beta/` und `alpha/` in `app.js`, `objectinfo.js` und
+`style.css` byteidentisch. Live gestellt mit
+`python3 tools/beta-to-live.py <marke>` (kopiert `beta/` ins Root, stellt
+Service Worker und Manifest auf den Live-Kanal um, bricht bei jeder nicht
+passenden Ersetzung ab). Der Service Worker im Root ist dem Pfad nach auch
+fuer `beta/` und `alpha/` zustaendig und laesst beide ausdruecklich in Ruhe
+(`/\/(beta|alpha)\//` in `sw.js`); `beta/design/` wandert nicht nach live.
+
+**Stand 7. Oktober 2026 (live v2026-10-07-1):**
 
 **Neu mit v2026-10-07-1 (Beta v-58 bis v-94 komplett live):** Galaxien-Rotation
 v2 (Auto-Erkennung mehrerer Galaxien, starre Drehung in der geneigten
@@ -97,8 +112,9 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
 3. **Alpha → Beta → Live:** Neue Funktionen zuerst in `alpha/` (privater
    Teststand nur für Michael, nirgends verlinkt, `noindex`; Alpha-PRs sofort
    mergen), auf Michaels „rüber in die Beta“ nach `beta/` (für seine Tester),
-   live erst nach seiner Freigabe. Kleine, eindeutige **Bugfixes dürfen
-   direkt live** (Michaels Ansage).
+   live erst nach seiner Freigabe (dann `python3 tools/beta-to-live.py
+   <marke>`). Kleine, eindeutige **Bugfixes dürfen direkt live** (Michaels
+   Ansage) – dann in allen drei Kanälen zugleich, damit sie gleich bleiben.
 4. **Deploys:** GitHub Pages serviert `main` (Root = live, `beta/` = Beta,
    `alpha/` = Alpha). Der Deploy-Workflow stempelt das Cache-Busting
    automatisch (`tools/stamp-version.sh`: `?v=<datum>-<sha>` je Kanal aus
@@ -227,6 +243,18 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   das als Fehler und geht zum nächsten Server. Eine echte leere
   Trefferliste nennt Katalog und Tabelle. Antworten also nie nur am
   HTTP-Status oder am Vorhandensein des Kopfs messen
+- **Totalausfall von SIMBAD (23.12.2026):** Straßburg 404, Harvard 504 nach
+  60 s, IDIA Verbindungsabbruch – kein Server lieferte. Die App wartete
+  knapp vier Minuten und meldete dann „keine Objekte in diesem Feld“, weil
+  `querySimbad` gescheiterte Teilabfragen als leere Antwort wertete. Seitdem:
+  scheitern alle Teilabfragen, wirft `querySimbad` den Fehler; `fetchCds`
+  kennzeichnet ihn mit `allDown`, fragt einen Server im Zeitlimit in der
+  zweiten Runde nicht noch einmal an, und die Oberfläche meldet `objDown`
+  („Server antworten nicht, liegt nicht an deiner Verbindung“). Lehre: Eine
+  Fehlertoleranz für Teilabfragen braucht immer den Fall „alle gescheitert“.
+  Der Smoke-Test wertet einen gemeldeten SIMBAD-Ausfall als übersprungen,
+  nicht als Fehler der App. Offen: Eine Ausweichquelle für Objektnamen gibt
+  es nicht (VizieR bei Harvard lief während des Ausfalls weiter)
 - Katalogserver im Browser (Stand Oktober 2026): ESA-Gaia-TAP sendet keinen
   CORS-Header, TAPVizieR sendet ihn doppelt (`*, *`) – beides blockt der
   Browser. Funktionieren: VizieR-ASU (`vizier.cds.unistra.fr/viz-bin/asu-tsv`),

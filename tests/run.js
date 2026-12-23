@@ -96,6 +96,32 @@ async function testChannel(browser, base, channel) {
     });
     check(channel, "Spiegelserver: Datenbankfehler von VizieR gilt nicht als leeres Ergebnis", mir.skipped || (mir.switched && mir.gotEmpty && !mir.err), JSON.stringify(mir));
 
+    // Ausfall aller SIMBAD-Server: das ist ein Fehler ("Server antworten nicht") und keine leere
+    // Trefferliste - sonst meldet die App "keine Objekte in diesem Feld". Liefert wenigstens eine
+    // der drei Teilabfragen, zaehlt deren Ergebnis
+    const dn = await page.evaluate(async () => {
+      const orig = window.fetchTapCsv, keep = { ...cdsHost };
+      const out = {};
+      let calls = 0;
+      window.fetchTapCsv = async () => { calls++; throw new TypeError("Failed to fetch"); };
+      const t0 = performance.now();
+      try { await querySimbad(83.8, -5.4, 1); out.allFail = "keine Ausnahme"; } catch (e) { out.allFail = e.allDown === true ? "allDown" : "Fehler ohne Kennung"; }
+      out.ms = Math.round(performance.now() - t0); out.calls = calls;
+      // Zeitlimit: derselbe Server wird in der zweiten Runde nicht noch einmal abgewartet
+      const hosts = [];
+      window.fetchTapCsv = async (url) => { const h = new URL(url).host; hosts.push(h); if (/harvard/.test(h)) throw Object.assign(new Error("Timeout"), { timeout: true }); throw new TypeError("Failed to fetch"); };
+      try { await fetchCds("simbad", "/x"); } catch (e) { out.slowDown = e.allDown === true; }
+      out.harvard = hosts.filter((h) => /harvard/.test(h)).length; out.tries = hosts.length;
+      // eine Teilabfrage liefert: Ergebnis zaehlt, keine Ausnahme
+      let n = 0;
+      window.fetchTapCsv = async () => { n++; if (n % 3 !== 1) throw new TypeError("Failed to fetch"); return 'main_id,ra,dec,otype_txt,majaxis,id\n"M  42",83.82,-5.39,"HII",66,"M  42"\n'; };
+      try { out.partial = (await querySimbad(83.8, -5.4, 1)).map((o) => o.id).join(","); } catch (e) { out.partial = "Ausnahme: " + e.message; }
+      window.fetchTapCsv = orig; Object.assign(cdsHost, keep);
+      return out;
+    });
+    check(channel, "Ausfall aller SIMBAD-Server gilt als Fehler, nicht als leeres Feld",
+      dn.allFail === "allDown" && dn.slowDown === true && dn.harvard === 1 && dn.tries === 5 && /M\s*42/.test(dn.partial), JSON.stringify(dn));
+
     // Gaia-Abgleich gegen den echten Server
     if (NETWORK) {
       const gaiaRun = async () => {
@@ -124,10 +150,14 @@ async function testChannel(browser, base, channel) {
       // Objekt-Erkennung gegen den echten Server: SIMBAD in Strassburg oder,
       // wenn der ausfaellt, einer der Spiegel (Harvard, IDIA)
       await page.evaluate(() => document.getElementById("btnObjects").click());
-      await page.waitForFunction(() => !document.getElementById("btnObjects").disabled, null, { timeout: 180000 });
+      await page.waitForFunction(() => !document.getElementById("btnObjects").disabled, null, { timeout: 300000 });
       const ob = await page.evaluate(() => ({ ids: (state.objChoices || []).map((o) => o.id),
-        status: document.getElementById("objStatus").textContent, host: typeof cdsHost !== "undefined" ? cdsHost : null }));
-      check(channel, "Objekt-Erkennung findet M 42 (SIMBAD oder Spiegel)", ob.ids.includes("M 42"),
+        status: document.getElementById("objStatus").textContent, host: typeof cdsHost !== "undefined" ? cdsHost : null,
+        down: typeof objStatusMsg !== "undefined" && !!objStatusMsg && /^obj(Down|SrvErr|NetErr)$/.test(objStatusMsg.key) }));
+      // SIMBAD gehoert nicht zur App. Antwortet keiner der drei Server (wie am 23.12.2026), ist
+      // das kein Befund der App - sie muss es nur als Ausfall melden statt als leeres Feld
+      check(channel, "Objekt-Erkennung findet M 42 (SIMBAD oder Spiegel)", ob.ids.includes("M 42") || ob.down,
+        (ob.down ? "SIMBAD nicht erreichbar, als Ausfall gemeldet (uebersprungen) | " : "") +
         `${ob.ids.slice(0, 6).join(", ")} | ${ob.status} | Server ${JSON.stringify(ob.host)}`);
     }
 
@@ -167,8 +197,8 @@ async function testChannel(browser, base, channel) {
       dm.dims["9:16@2160"] === "2160x3840" && dm.dims["1:1@2160"] === "2160x2160" && (!dm.h264 || !dm.h264.uhd || dm.h264.wide),
       JSON.stringify(dm));
 
-    // Funktionen, die Alpha und Beta der Live-Version voraushaben
-    if (channel !== "root") {
+    // Seit dem Release vom 23.12.2026 in allen drei Kanaelen (vorher nur Alpha und Beta)
+    {
       const a = await page.evaluate(async () => ({
         film: !!document.getElementById("ctlHalation") && !!document.getElementById("ctlAnamorph") && !document.getElementById("ctlDof"),
         sw: !!(await navigator.serviceWorker.getRegistration()),
@@ -312,6 +342,32 @@ async function testChannel(browser, base, channel) {
         lk.closed === false && lk.reopened === true,
         JSON.stringify({ gruppen: lk.panels.map((x) => x[0]), subs: lk.subs, film: lk.film, alias: lk.alias, zu: lk.closed, auf: lk.reopened }));
     }
+    // Jeder Kanal hat seinen eigenen Service Worker und sein eigenes Manifest. Der im Root ist
+    // dem Pfad nach auch fuer beta/ und alpha/ zustaendig und muss sie deshalb in Ruhe lassen
+    const swc = await page.evaluate(async (channel) => {
+      const want = { root: ["astrofly-live-", "AstroFly"], beta: ["astrofly-beta-", "AstroFly Beta"], alpha: ["astrofly-alpha-", "AstroFly Alpha"] }[channel];
+      const src = await (await fetch("sw.js", { cache: "no-store" })).text();
+      const man = await (await fetch("manifest.webmanifest", { cache: "no-store" })).json();
+      const others = ["astrofly-live-", "astrofly-beta-", "astrofly-alpha-"].filter((x) => x !== want[0] && src.includes(x));
+      await navigator.serviceWorker.ready;
+      for (let i = 0; i < 50 && !navigator.serviceWorker.controller; i++) await new Promise((r) => setTimeout(r, 100));
+      let foreign = null;
+      if (channel === "root" && navigator.serviceWorker.controller) {
+        await fetch("beta/BETA.md?probe=1").catch(() => null);
+        await fetch("alpha/ALPHA.md?probe=1").catch(() => null);
+        foreign = [];
+        for (const k of await caches.keys()) {
+          if (!k.startsWith("astrofly-live-")) continue;
+          for (const r of await (await caches.open(k)).keys()) if (/\/(beta|alpha)\//.test(new URL(r.url).pathname)) foreign.push(r.url);
+        }
+      }
+      const shell = (await caches.keys()).filter((k) => k.startsWith(want[0] + "shell-"));
+      return { prefix: src.includes(want[0]), others, name: man.name, wantName: want[1], controlled: !!navigator.serviceWorker.controller, shell: shell.length, foreign,
+        icons: (await Promise.all(man.icons.map((ic) => fetch(ic.src).then((r) => r.ok).catch(() => false)))).every(Boolean) };
+    }, channel);
+    check(channel, "Service Worker und Manifest gehoeren zum Kanal, fremde Kanaele bleiben unberuehrt",
+      swc.prefix && swc.others.length === 0 && swc.name === swc.wantName && swc.controlled && swc.shell === 1 && swc.icons && (swc.foreign === null || swc.foreign.length === 0),
+      JSON.stringify(swc));
     check(channel, "Keine JS-Fehler insgesamt", errors.length === 0, errors.slice(0, 2).join(" | "));
   } catch (e) {
     check(channel, "Ablauf", false, e.message.slice(0, 300));

@@ -7,6 +7,17 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
+## Stand b2 (23.12.2026): live gestellt
+
+Der Beta-Stand ist seit dem 23.12.2026 die Live-Version (v2026-12-23-1,
+uebernommen mit `python3 tools/beta-to-live.py <marke>`). Beta und Live
+sind in `app.js`, `objectinfo.js` und `style.css` byteidentisch.
+
+Neu in b2 (in allen drei Kanaelen): Faellt SIMBAD komplett aus, meldet die
+Objekt-Erkennung den Ausfall der Server, statt nach langer Wartezeit "keine
+Objekte in diesem Feld" zu behaupten; ein Server im Zeitlimit wird in
+derselben Abfrage kein zweites Mal abgewartet.
+
 ## Stand b1 (21.11.2026): Alpha a14 uebernommen
 
 Die Beta entspricht jetzt dem Stand der Alpha. Uebernommen mit
