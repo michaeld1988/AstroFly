@@ -13,7 +13,7 @@ kein Build-Schritt, alles läuft lokal im Browser.
 - Claude ist der alleinige Entwickler; Michael testet, gibt Feedback und
   entscheidet über Releases.
 
-## Kern-Features (Stand: 23. Dezember 2026, live v2026-12-23-3)
+## Kern-Features (Stand: 27. Dezember 2026, live v2026-12-27-1)
 
 **Neu mit v2026-12-23-1 (Beta b1/b2 = Alpha a14/a15 komplett live):**
 Wolken-Objekte (Tiefen-Engine v3), Look-Regler in Lightroom-Gruppen mit
@@ -261,7 +261,7 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   unverändert. Details und Lehren in `alpha/ALPHA.md` (Stand a16). Ein
   ASU-Aufruf mit `-out.add=_RAJ,_DEJ` liefert J2000-Dezimalgrad für jeden
   Katalog, auch wenn dessen eigene Spalten B1900 oder Stunden/Minuten sind
-- **Umzugspaket (seit v2026-12-23-3 in allen Kanälen):** Projekte und eigene
+- **Umzugspaket (seit v2026-12-27-1 in allen Kanälen):** Projekte und eigene
   Presets hängen im Browser an der Adresse der Seite. Für den geplanten Umzug
   auf `astrofly.michaeldoehler.com` gibt es die Sicherungsdatei `.astrofly`
   (`backupBuild`, `backupImport` in `app.js`, Knöpfe im Projekte-Tab) und den
@@ -272,6 +272,12 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   abgeschlossen ist und die Ankündigung nicht mehr gebraucht wird, bleibt der
   Hinweis für Nachzügler an der alten Adresse stehen; `MOVE.announce` steuert
   nur die Ankündigung vor dem Umzug
+- **Plate-Solve-Leser (seit v2026-12-27-1 in allen Kanälen):** `readWcsFile`
+  liest den Header bis END, die Textform von ASTAP (`.wcs` ohne `-wcs`, `.ini`),
+  weitere Abschnitte (komprimierte FITS) und Zahlen mit Exponent "D"; Fehler
+  tragen `kind` (`nosol`, `proj`, `notfits`) und werden als eigene Meldung
+  gezeigt. Der synchrone `parseWcsHeader` (Bild-Lader, Demo) nutzt denselben
+  Kern `wcsFromHeader`. Einzelheiten in `alpha/ALPHA.md` (Stand a18)
 - Katalogserver im Browser (Stand Oktober 2026): ESA-Gaia-TAP sendet keinen
   CORS-Header, TAPVizieR sendet ihn doppelt (`*, *`) – beides blockt der
   Browser. Funktionieren: VizieR-ASU (`vizier.cds.unistra.fr/viz-bin/asu-tsv`),

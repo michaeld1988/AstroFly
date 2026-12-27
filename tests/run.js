@@ -639,6 +639,60 @@ async function testChannel(browser, base, channel) {
         mv.back.kind === null && !mv.back.shown && mv.seen === null,
         JSON.stringify({ probe: mv.probe, nachher: mv.done.kind, bleibt: mv.kept.kind, sicherung: mv.bannerBackup.size, status: mv.bannerBackup.status.slice(0, 60), leer: mv.doneEmpty.kind, zurueck: mv.back.kind, merker: mv.seen }));
     }
+    // Plate-Solve-Datei lesen: was Loeser wirklich schreiben, nicht nur die Form von astrometry.net
+    {
+      const wr = await page.evaluate(async () => {
+        const raw = (s) => s.padEnd(80).slice(0, 80);
+        const card = (k, v) => raw(k.padEnd(8) + "= " + (typeof v === "string" ? ("'" + v.padEnd(8) + "'") : String(v).padStart(20)));
+        const block = (cards) => { let s = cards.join("") + raw("END"); while (s.length % 2880) s += " "; return new TextEncoder().encode(s); };
+        const cat = (...parts) => { const o = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let off = 0; for (const p of parts) { o.set(p, off); off += p.length; } return o; };
+        const base = [raw("SIMPLE  =                    T"), card("BITPIX", -32), card("NAXIS", 2), card("NAXIS1", 4000), card("NAXIS2", 3000)];
+        const sol = [card("CTYPE1", "RA---TAN"), card("CTYPE2", "DEC--TAN"), raw("CRPIX1  =  1.164500000000E+003 / X of reference pixel"), card("CRPIX2", 880.5), card("CRVAL1", 83.82), card("CRVAL2", -5.39),
+          card("CD1_1", 7.36e-4), card("CD1_2", -8.89e-5), card("CD2_1", 8.86e-5), card("CD2_2", 7.36e-4)];
+        const hist = (n) => Array.from({ length: n }, (_, i) => raw("HISTORY step " + i + " a = b / c"));
+        const text = new TextEncoder().encode([...base, ...sol].map((c) => c.trimEnd()).join("\r\n") + "\r\nEND\r\n");
+        const files = {
+          fits: block([...base, ...sol]),
+          lang: block([...base, ...hist(3000), ...sol]),
+          text,
+          ini: new TextEncoder().encode("PLTSOLVD=T\r\nCRPIX1= 1.1645E+003\r\nCRPIX2= 8.805E+002\r\nCRVAL1= 8.382E+001\r\nCRVAL2=-5.39E+000\r\nCDELT1=-7.4E-004\r\nCDELT2= 7.4E-004\r\nCROTA2= 0.0\r\nCD1_1= 7.36E-004\r\nCD1_2=-8.89E-005\r\nCD2_1= 8.86E-005\r\nCD2_2= 7.36E-004\r\n"),
+          dexp: block([...base, card("CTYPE1", "RA---TAN"), raw("CRPIX1  =           1.1645D+03"), raw("CRPIX2  =            8.805D+02"), raw("CRVAL1  =            8.382D+01"), raw("CRVAL2  =            -5.39D+00"),
+            raw("CD1_1   =             7.36D-04"), raw("CD1_2   =            -8.89D-05"), raw("CD2_1   =             8.86D-05"), raw("CD2_2   =             7.36D-04")]),
+          zweiter: cat(block([raw("SIMPLE  =                    T"), card("BITPIX", 8), card("NAXIS", 0)]),
+            block([raw("XTENSION= 'BINTABLE'"), card("BITPIX", 8), card("NAXIS", 2), card("NAXIS1", 8), card("NAXIS2", 3000), card("PCOUNT", 5000), card("GCOUNT", 1), raw("ZIMAGE  =                    T"), card("ZNAXIS1", 4000), card("ZNAXIS2", 3000), ...sol])),
+          dritter: cat(block([raw("SIMPLE  =                    T"), card("BITPIX", 16), card("NAXIS", 2), card("NAXIS1", 100), card("NAXIS2", 50)]), new Uint8Array(Math.ceil(100 * 50 * 2 / 2880) * 2880).fill(7),
+            block([raw("XTENSION= 'IMAGE   '"), card("BITPIX", -32), card("NAXIS", 2), card("NAXIS1", 4000), card("NAXIS2", 3000), card("PCOUNT", 0), card("GCOUNT", 1), ...sol])),
+          pc90: block([...base, card("CTYPE1", "RA---TAN"), card("CRPIX1", 10), card("CRPIX2", 10), card("CRVAL1", 10), card("CRVAL2", 10), card("CDELT1", -5e-4), card("CDELT2", 5e-4), card("PC1_1", 0), card("PC1_2", 1), card("PC2_1", -1), card("PC2_2", 0)]),
+          proj: block([...base, card("CTYPE1", "RA---STG"), card("CTYPE2", "DEC--STG"), ...sol.slice(2)]),
+          ohne: block([...base, card("RA", 83.82), card("DEC", -5.39), card("FOCALLEN", 530)]),
+          png: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82]),
+        };
+        const out = {};
+        for (const [k, bytes] of Object.entries(files)) {
+          try { const w = await readWcsFile(new File([bytes], k));
+            out[k] = Math.abs(w.crval1 - (k === "pc90" ? 10 : 83.82)) < 1e-9 && Math.abs(w.crpix1 - (k === "pc90" ? 10 : 1164.5)) < 1e-9
+              ? "ok" + (k === "pc90" ? " " + w.cd.join(",") : "") + (k === "zweiter" ? " " + w.naxis1 + "x" + w.naxis2 : "") : "falsch " + w.crval1 + " " + w.crpix1; }
+          catch (e) { out[k] = "fehler " + (e.kind || e.message) + (e.detail ? " " + e.detail : ""); }
+        }
+        // die Demo-Loesung (Form von astrometry.net) muss unveraendert bleiben
+        const demo = await readWcsFile(new File([await (await fetch("demo/orion.wcs")).arrayBuffer()], "orion.wcs"));
+        out.demo = Math.abs(demo.crval1 - 84.079) < 0.01 && demo.naxis1 === 2000 ? "ok" : "falsch";
+        return { out, text: Array.from(text), ohne: Array.from(files.ohne) };
+      });
+      const want = { fits: "ok", lang: "ok", text: "ok", ini: "ok", dexp: "ok", zweiter: "ok 4000x3000", dritter: "ok", pc90: "ok 0,-0.0005,-0.0005,0", proj: "fehler proj STG", ohne: "fehler nosol", png: "fehler notfits", demo: "ok" };
+      check(channel, "Plate-Solve-Leser: langer Kopf, ASTAP-Textdatei, komprimiertes FITS, D-Exponent, klare Fehlerarten",
+        JSON.stringify(wr.out) === JSON.stringify(want), JSON.stringify(wr.out));
+      // ueber den Knopf: Textdatei von ASTAP laedt, Datei ohne Loesung sagt, was fehlt
+      await page.setInputFiles("#fileWcs", { name: "bild.wcs", mimeType: "text/plain", buffer: Buffer.from(wr.text) });
+      await page.waitForFunction(() => state.wcs && state.wcs._name === "bild.wcs", null, { timeout: 20000 }).catch(() => null);
+      const ui1 = await page.evaluate(() => ({ name: state.wcs && state.wcs._name, ra: state.wcs && state.wcs.crval1, status: $("gaiaStatus").textContent, want: t("gaiaWcsOk", "bild.wcs") }));
+      await page.setInputFiles("#fileWcs", { name: "licht.fit", mimeType: "application/octet-stream", buffer: Buffer.from(wr.ohne) });
+      await page.waitForFunction(() => !state.wcs, null, { timeout: 20000 }).catch(() => null);
+      const ui2 = await page.evaluate(() => ({ wcs: !!state.wcs, status: $("gaiaStatus").textContent, want: t("gaiaWcsNoSol") }));
+      check(channel, "Plate-Solve laden ueber den Knopf: ASTAP-Textdatei wird gelesen, ohne Loesung kommt eine klare Meldung",
+        ui1.name === "bild.wcs" && Math.abs(ui1.ra - 83.82) < 1e-9 && ui1.status === ui1.want && !ui2.wcs && ui2.status === ui2.want,
+        JSON.stringify({ geladen: ui1.name, status: ui1.status.slice(0, 50), ohne: ui2.status.slice(0, 70) }));
+    }
     check(channel, "Keine JS-Fehler insgesamt", errors.length === 0, errors.slice(0, 2).join(" | "));
   } catch (e) {
     check(channel, "Ablauf", false, e.message.slice(0, 300));

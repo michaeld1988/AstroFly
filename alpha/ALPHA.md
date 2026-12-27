@@ -11,6 +11,30 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a18 (27.12.2026): Plate-Solve-Leser
+
+Anlass: Ein Nutzer bekam "Could not read a TAN plate-solve solution from this
+file", waehrend nova.astrometry.net nicht erreichbar war. Der Leser verstand
+nur die Form von astrometry.net sicher. Jetzt (`readWcsFile`, `wcsFromHeader`,
+`parseHeaderCards` in `app.js`, in Alpha und Beta identisch):
+
+- Der Header wird bis zur END-Karte gelesen, wie lang er auch ist (vorher nur
+  die ersten 720 Karten - lange HISTORY-Listen schoben die Loesung dahinter).
+- Textform mit Zeilenumbruechen: so schreibt ASTAP seine `.wcs`-Datei, wenn
+  die Option `-wcs` fehlt, und seine `.ini`. Unsere Hilfe empfiehlt genau diese
+  `.wcs`-Datei, gelesen wurde sie bisher nicht.
+- Traegt der erste Abschnitt keine Loesung, folgen die naechsten Abschnitte
+  (komprimierte FITS: Bild und Loesung liegen im zweiten, Bildgroesse in ZNAXIS).
+- Zahlen mit Exponent "D" (`1.5D-04`) wurden bisher still falsch gelesen.
+- PC-Matrix mit Eintrag 0 (Bild um genau 90 Grad gedreht) wurde falsch
+  zusammengesetzt, vertauschte Achsen (CTYPE1 = DEC) werden umgestellt.
+- Die Meldung sagt, was fehlt: keine Loesung in der Datei (`gaiaWcsNoSol`),
+  andere Projektion mit Namen (`gaiaWcsProj`), kein FITS/WCS (`gaiaWcsNotFits`).
+
+Geprueft mit 21 Kopf-Varianten; die Demo-Loesung liefert bitgleich dasselbe wie
+vorher. Lehre: Ein Leser fuer fremde Dateien gehoert gegen das getestet, was
+die empfohlenen Programme wirklich schreiben, nicht nur gegen eine Beispieldatei.
+
 ## Stand a17 (23.12.2026): Umzugspaket (Sicherungsdatei, Umzugshinweis)
 
 AstroFly soll auf die eigene Adresse `astrofly.michaeldoehler.com` umziehen.

@@ -68,6 +68,9 @@ Switch to **Pro mode** anytime for every individual control.
 - **Backup file for projects:** save all projects with their images and your
   own presets in one `.astrofly` file and load it in another browser, on
   another device or at a new address of AstroFly
+- **Plate-solve files from more programs:** AstroFly now reads the `.wcs` and
+  `.ini` files ASTAP writes, compressed FITS and very long FITS headers, and
+  says clearly when a file contains no solution
 
 ## 🆕 New in October 2026
 
