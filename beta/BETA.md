@@ -7,6 +7,15 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
+## Stand b4 (27.12.2026): Plate-Solve-Leser
+
+Nur der Fix aus Alpha a18, von Michael fuer die Beta freigegeben; das
+Umzugspaket (a17) ist nicht enthalten. Der Leser fuer Plate-Solve-Dateien
+versteht jetzt lange Header, die Textdatei von ASTAP (`.wcs`, `.ini`),
+komprimierte FITS und Zahlen mit Exponent "D", und die Meldung sagt, was
+fehlt. Einzelheiten in `alpha/ALPHA.md` (Stand a18). Live hat den Fix noch
+nicht: `app.js` und `i18n.js` weichen bis dahin von der Live-Version ab.
+
 ## Stand b3 (23.12.2026): Ausweichquelle fuer Objektnamen, zugleich live
 
 Alpha a16 uebernommen und am selben Tag live gestellt (v2026-12-23-2), von

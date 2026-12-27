@@ -3720,57 +3720,174 @@ function buildStarBuffer() {
 // ------------------------------------------------- Echte Tiefen (WCS + Gaia)
 
 /**
- * Liest die Plate-Solve-Lösung (WCS) aus einem FITS-Header: CRVAL/CRPIX/CD-
- * Matrix einer TAN-Projektion. Es werden nur die ersten Header-Blöcke gelesen,
- * das Bild selbst bleibt unangetastet (funktioniert daher auch mit großen
- * FITS-Dateien und mit reinen .wcs-Headerdateien von astrometry.net).
+ * Kopfdaten (Schlüssel -> Text) aus einem Stück Header lesen. Zwei Formen:
+ * - FITS: Karten zu je 80 Zeichen ohne Zeilenumbruch (so schreiben FITS-
+ *   Dateien und die .wcs-Dateien von astrometry.net)
+ * - Text: eine Karte je Zeile (so schreibt ASTAP seine .wcs- und .ini-Datei)
+ * h kann über mehrere Aufrufe weitergefüllt werden (lange Header in Stücken).
+ * @returns {{h: object, end: number}} end = Zeichenposition hinter der END-
+ *   Karte, -1 wenn sie im Stück nicht vorkommt (nur FITS-Form)
  */
-function parseWcsHeader(bytes) {
+function parseHeaderCards(bytes, h = {}) {
   const text = new TextDecoder("ascii").decode(bytes);
-  const h = {};
+  const value = (raw) => {
+    let v = raw.trim();
+    if (v.startsWith("'")) {
+      // Zeichenkette: bis zum schließenden Hochkomma ('' steht für ein Hochkomma im Text)
+      let out = "", i = 1;
+      for (; i < v.length; i++) {
+        if (v[i] === "'") { if (v[i + 1] === "'") { out += "'"; i++; } else break; }
+        else out += v[i];
+      }
+      return out.trim();
+    }
+    return v.split("/")[0].trim();
+  };
+  if (wcsIsTextHeader(bytes)) {
+    for (const line of text.split(/\r\n|\r|\n/)) {
+      const m = /^\s*([A-Za-z0-9_-]{1,8})\s*=(.*)$/.exec(line);
+      if (m) h[m[1].toUpperCase()] = value(m[2]);
+    }
+    return { h, end: -1 };
+  }
   for (let off = 0; off + 80 <= text.length; off += 80) {
     const card = text.slice(off, off + 80);
     const key = card.slice(0, 8).trim();
-    if (key === "END") break;
+    if (key === "END") return { h, end: off + 80 };
     if (card[8] !== "=") continue;
-    let val = card.slice(10).split("/")[0].trim();
-    if (val.startsWith("'")) val = val.slice(1, val.lastIndexOf("'")).trim();
-    h[key] = val;
+    h[key] = value(card.slice(9));
   }
-  const num = (k) => (h[k] !== undefined ? parseFloat(h[k]) : undefined);
-  const ctype = (h.CTYPE1 || "").toUpperCase();
-  if (h.CTYPE1 !== undefined && !ctype.includes("TAN")) {
-    throw new Error("CTYPE " + h.CTYPE1);
+  return { h, end: -1 };
+}
+
+/** Textform? Druckbarer Text mit einem Zeilenumbruch in den ersten Zeichen. */
+function wcsIsTextHeader(bytes) {
+  const n = Math.min(bytes.length, 240);
+  let nl = false;
+  for (let i = 0; i < n; i++) {
+    const c = bytes[i];
+    if (c === 10 || c === 13) nl = true;
+    else if (c !== 9 && (c < 32 || c > 126)) return false;
   }
-  const crval1 = num("CRVAL1"), crval2 = num("CRVAL2");
+  return nl;
+}
+
+/** Zahl aus einer Header-Karte; FITS erlaubt auch den Exponenten "D" (1.5D-04). */
+function wcsNum(s) {
+  if (s === undefined || s === null) return undefined;
+  const v = String(s).trim();
+  if (/^[+-]?(\d+\.?\d*|\.\d+)[dD][+-]?\d+$/.test(v)) return parseFloat(v.replace(/[dD]/, "E"));
+  return parseFloat(v);
+}
+
+function wcsError(kind, detail) {
+  return Object.assign(new Error("WCS " + kind + (detail ? " " + detail : "")), { kind, detail });
+}
+
+/**
+ * Plate-Solve-Lösung aus gelesenen Kopfdaten: CRVAL/CRPIX und die CD-Matrix
+ * einer TAN-Projektion (auch TAN-SIP; die Verzeichnungs-Terme bleiben
+ * unberücksichtigt). Wirft einen Fehler mit kind:
+ *   "nosol" - die Kopfdaten enthalten keine Lösung
+ *   "proj"  - Lösung in einer anderen Projektion (detail = z. B. "STG")
+ */
+function wcsFromHeader(h) {
+  const num = (k) => wcsNum(h[k]);
+  const ct1 = (h.CTYPE1 || "").toUpperCase(), ct2 = (h.CTYPE2 || "").toUpperCase();
+  const celestial = /^(RA--|DEC-)/.test(ct1);
+  if (ct1 && celestial && !ct1.includes("TAN")) throw wcsError("proj", ct1.slice(5, 8) || ct1);
+  if (ct1 && !celestial && /^(GLON|GLAT|ELON|ELAT)/.test(ct1)) throw wcsError("proj", ct1);
+  let crval1 = num("CRVAL1"), crval2 = num("CRVAL2");
   const crpix1 = num("CRPIX1"), crpix2 = num("CRPIX2");
-  if ([crval1, crval2, crpix1, crpix2].some((v) => v === undefined || isNaN(v))) {
-    throw new Error("no WCS");
-  }
-  // CD-Matrix direkt, oder aus PC-Matrix/CDELT(+CROTA2) zusammensetzen
-  let cd11 = num("CD1_1"), cd12 = num("CD1_2"), cd21 = num("CD2_1"), cd22 = num("CD2_2");
-  if (cd11 === undefined) {
+  if ([crval1, crval2, crpix1, crpix2].some((v) => v === undefined || isNaN(v))) throw wcsError("nosol");
+  // CD-Matrix direkt, oder aus PC-Matrix/CDELT bzw. CDELT + CROTA zusammensetzen
+  const cdKeys = ["CD1_1", "CD1_2", "CD2_1", "CD2_2"].map(num);
+  let cd11, cd12, cd21, cd22;
+  if (cdKeys.some((v) => v !== undefined && !isNaN(v))) {
+    [cd11, cd12, cd21, cd22] = cdKeys.map((v) => (v === undefined || isNaN(v) ? 0 : v));
+  } else {
     const cdelt1 = num("CDELT1"), cdelt2 = num("CDELT2");
-    if (cdelt1 === undefined || cdelt2 === undefined) throw new Error("no CD/CDELT");
-    const pc11 = num("PC1_1"), rot = (num("CROTA2") || 0) * Math.PI / 180;
-    if (pc11 !== undefined) {
-      cd11 = cdelt1 * pc11; cd12 = cdelt1 * (num("PC1_2") || 0);
-      cd21 = cdelt2 * (num("PC2_1") || 0); cd22 = cdelt2 * (num("PC2_2") || 1);
+    if (cdelt1 === undefined || cdelt2 === undefined || isNaN(cdelt1) || isNaN(cdelt2)) throw wcsError("nosol");
+    const pc = ["PC1_1", "PC1_2", "PC2_1", "PC2_2"].map(num);
+    if (pc.some((v) => v !== undefined && !isNaN(v))) {
+      // fehlende Einträge der PC-Matrix gelten als Einheitsmatrix
+      const p = pc.map((v, i) => (v === undefined || isNaN(v) ? (i === 0 || i === 3 ? 1 : 0) : v));
+      cd11 = cdelt1 * p[0]; cd12 = cdelt1 * p[1];
+      cd21 = cdelt2 * p[2]; cd22 = cdelt2 * p[3];
     } else {
+      let rot = num("CROTA2");
+      if (rot === undefined || isNaN(rot)) rot = num("CROTA1");
+      rot = (rot === undefined || isNaN(rot) ? 0 : rot) * Math.PI / 180;
       cd11 = cdelt1 * Math.cos(rot); cd12 = -cdelt2 * Math.sin(rot);
       cd21 = cdelt1 * Math.sin(rot); cd22 = cdelt2 * Math.cos(rot);
     }
   }
-  cd12 = cd12 || 0; cd21 = cd21 || 0;
+  // Achsen vertauscht (Achse 1 = Deklination): auf RA/Dec-Reihenfolge bringen
+  if (ct1.startsWith("DEC") && ct2.startsWith("RA")) {
+    [crval1, crval2] = [crval2, crval1];
+    [cd11, cd12, cd21, cd22] = [cd21, cd22, cd11, cd12];
+  }
   const det = cd11 * cd22 - cd12 * cd21;
-  if (!det) throw new Error("singular CD");
+  if (!det || !isFinite(det)) throw wcsError("nosol");
+  // komprimierte FITS führen die Bildgröße als ZNAXIS (NAXIS beschreibt dort die Tabelle)
+  const zimg = h.ZIMAGE !== undefined || h.ZNAXIS1 !== undefined;
   return {
     crval1, crval2, crpix1, crpix2,
     cd: [cd11, cd12, cd21, cd22],
     icd: [cd22 / det, -cd12 / det, -cd21 / det, cd11 / det],
-    naxis1: num("NAXIS1") || num("IMAGEW") || 0,
-    naxis2: num("NAXIS2") || num("IMAGEH") || 0,
+    naxis1: (zimg && num("ZNAXIS1")) || num("NAXIS1") || num("IMAGEW") || 0,
+    naxis2: (zimg && num("ZNAXIS2")) || num("NAXIS2") || num("IMAGEH") || 0,
   };
+}
+
+/**
+ * Liest die Plate-Solve-Lösung (WCS) aus einem Stück Header (FITS- oder
+ * Textform). Das Bild selbst bleibt unangetastet.
+ */
+function parseWcsHeader(bytes) {
+  return wcsFromHeader(parseHeaderCards(bytes).h);
+}
+
+/**
+ * Liest die Plate-Solve-Lösung aus einer Datei: FITS (auch sehr große - es
+ * werden nur die Header gelesen, nie die Bilddaten), .wcs von astrometry.net,
+ * .wcs/.ini von ASTAP. Der Header wird bis zur END-Karte gelesen, wie lang er
+ * auch ist; trägt der erste Abschnitt keine Lösung, folgen die weiteren
+ * Abschnitte (komprimierte FITS legen Bild und Lösung in den zweiten).
+ * Fehler tragen kind: "nosol", "proj" oder "notfits".
+ */
+async function readWcsFile(file) {
+  const first = new Uint8Array(await file.slice(0, 2880).arrayBuffer());
+  if (wcsIsTextHeader(first)) {
+    const h = parseHeaderCards(new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer())).h;
+    if (!Object.keys(h).length) throw wcsError("notfits");
+    return wcsFromHeader(h);
+  }
+  if (new TextDecoder("ascii").decode(first.subarray(0, 9)) !== "SIMPLE  =") throw wcsError("notfits");
+  const CHUNK = 2880 * 20, MAX_HEADER = 2880 * 1500;
+  const int = (v) => { const n = parseInt(v, 10); return isFinite(n) ? n : 0; };
+  let off = 0, proj = null;
+  for (let hdu = 0; hdu < 12 && off < file.size; hdu++) {
+    const h = {};
+    let pos = off, end = -1;
+    while (end < 0 && pos < file.size && pos - off < MAX_HEADER) {
+      const r = parseHeaderCards(new Uint8Array(await file.slice(pos, pos + CHUNK).arrayBuffer()), h);
+      if (r.end >= 0) end = pos + r.end; else pos += CHUNK;
+    }
+    try {
+      return wcsFromHeader(h);
+    } catch (e) {
+      if (e.kind === "proj") proj = proj || e;
+    }
+    if (end < 0) break;
+    // Datenlänge dieses Abschnitts überspringen (FITS-Standard, Blöcke zu 2880 Byte)
+    const naxis = int(h.NAXIS);
+    let n = naxis > 0 ? 1 : 0;
+    for (let i = 1; i <= naxis; i++) n *= int(h["NAXIS" + i]);
+    const dataBytes = (Math.abs(int(h.BITPIX)) / 8) * (int(h.GCOUNT) || 1) * (int(h.PCOUNT) + n);
+    off = Math.ceil(end / 2880) * 2880 + Math.ceil(dataBytes / 2880) * 2880;
+  }
+  throw proj || wcsError("nosol");
 }
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -9719,9 +9836,8 @@ $("fileWcs").addEventListener("change", async () => {
   if (!file) return;
   gaiaTransient = null;
   try {
-    // Nur die ersten Header-Blöcke lesen (reicht für die WCS-Keywords)
-    const head = new Uint8Array(await file.slice(0, 57600).arrayBuffer());
-    const wcs = parseWcsHeader(head);
+    // Nur die Header werden gelesen, nie die Bilddaten
+    const wcs = await readWcsFile(file);
     wcs._name = file.name;
     state.wcs = wcs;
     state.wcsFlip = undefined; state.wcsFit = null;
@@ -9731,7 +9847,11 @@ $("fileWcs").addEventListener("change", async () => {
     uploadStars();
   } catch (e) {
     state.wcs = null;
-    gaiaTransient = { key: "gaiaWcsErr", args: [] };
+    // dem Nutzer sagen, WAS fehlt: keine Lösung, andere Projektion oder falscher Dateityp
+    gaiaTransient = e && e.kind === "nosol" ? { key: "gaiaWcsNoSol", args: [] }
+      : e && e.kind === "proj" ? { key: "gaiaWcsProj", args: [e.detail || "?"] }
+      : e && e.kind === "notfits" ? { key: "gaiaWcsNotFits", args: [] }
+      : { key: "gaiaWcsErr", args: [] };
   }
   updateGaiaStatus();
   $("fileWcs").value = "";
