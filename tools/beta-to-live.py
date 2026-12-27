@@ -19,6 +19,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 B = ROOT / "beta"
 MARK = sys.argv[1] if len(sys.argv) > 1 else datetime.date.today().isoformat() + "-1"
 FILES = ["index.html", "app.js", "i18n.js", "objectinfo.js", "style.css", "sw.js", "manifest.webmanifest"]
+# platesolve.js gibt es erst ab dem Stand mit eigenem Plate-Solving
+OPTIONAL = [name for name in ["platesolve.js"] if (B / name).exists()]
+FILES += OPTIONAL
 DIRS = ["vendor", "demo", "icons"]
 
 # 1. Dateien uebernehmen (Ordner vollstaendig ersetzen, damit Entfallenes verschwindet)
@@ -45,8 +48,8 @@ def edit(name, steps):
 # 2. Kanal-eigene Stellen
 html = (ROOT / "index.html").read_text(encoding="utf-8")
 html, n = re.subn(r"\?v=[0-9A-Za-z.-]+", "?v=" + MARK, html)
-if n != 4:
-    sys.exit(f"index.html: {n} Versionsmarken statt 4")
+if n != 4 + len(OPTIONAL):
+    sys.exit(f"index.html: {n} Versionsmarken statt {4 + len(OPTIONAL)}")
 (ROOT / "index.html").write_text(html, encoding="utf-8")
 
 # Der Service Worker im Root ist fuer /AstroFly/ zustaendig und damit auch fuer
@@ -82,7 +85,7 @@ for name in ["index.html", "i18n.js", "sw.js", "manifest.webmanifest"]:
             left.append(f"{name}:{i}: {line.strip()[:100]}")
 if left:
     sys.exit("Noch Beta-Bezuege in der Live-Kopie:\n" + "\n".join(left))
-for name in ["app.js", "i18n.js", "objectinfo.js", "style.css"]:
+for name in ["app.js", "i18n.js", "objectinfo.js", "style.css"] + OPTIONAL:
     if (ROOT / name).read_bytes() != (B / name).read_bytes():
         sys.exit(f"{name}: weicht von der Beta ab")
 print(f"Live = Beta, Marke {MARK}")

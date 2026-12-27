@@ -11,6 +11,64 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a19 (27.12.2026): Plate-Solving in der App
+
+Anlass: derselbe Nutzer wie bei a18. Seine Datei kam aus PixInsight 1.9.6 und
+enthielt keine Loesung - **PixInsight schreibt seit 1.8.9-2 keine
+WCS-Schluesselwoerter mehr in FITS**, die Loesung liegt nur noch in XISF. Im
+Kopf standen aber `RA`, `DEC`, `OBJCTRA`, `OBJCTDEC`, `FOCALLEN`, `XPIXSZ`
+(Bildmitte und Massstab aus PixInsights eigener Loesung). Unser Hilfetext
+("als FITS speichern") war damit falsch und ist korrigiert.
+
+Neu: `alpha/platesolve.js` (Rechenkern, Katalog, Namen) und der Knopf "Bild in
+AstroFly loesen" im Daten-Tab (`solveImage` in `app.js`).
+
+- **Verfahren:** Vierergruppen aus Nachbarsternen mit einem Formcode, der sich
+  bei Verschieben, Drehen, Skalieren nicht aendert (Lang et al. 2010, wie
+  astrometry.net); Spiegelung = x/y des Codes vertauscht. Kandidat aus einer
+  Gruppe, dann dreistufig pruefen und anpassen (Toleranz 1,2 %, 0,6 %, 0,3 % der
+  Bildhoehe), zum Schluss affine Anpassung und TAN-Loesung. Annahme, wenn die
+  Trefferzahl weit ueber dem Zufall liegt (`6 * zufall + 6`, mindestens 8 und
+  12 % der hellen Sterne).
+- **Massstab unbekannt:** Leiter von Feldhoehen 1,6 / 0,6 / 4,5 / 12 / 0,22 /
+  30 Grad, jede Stufe deckt etwa Faktor 0,5 bis 1,6 ab. Mit Massstab aus dem
+  FITS-Kopf (`FOCALLEN` + `XPIXSZ`) reicht eine Stufe.
+- **Kataloge (VizieR ASU, ueber `fetchCds`):** UCAC4 `I/322A/out` fuer kleine
+  Felder (Suchradius unter 1,1 Grad), Tycho-2 `I/259/tyc2` bis 5,2 Grad,
+  Hipparcos `I/239/hip_main` darueber. Gemessen am 27.12.: Gaia braucht in der
+  Milchstrasse 20 s fuer 0,6 Grad (auch mit Helligkeitsgrenze), UCAC4 1,3 s;
+  Tycho-2 0,6 s (1,5 Grad) bis 5 s (6 Grad), bei 20 Grad keine Antwort;
+  Hipparcos unter 1 s.
+- **Ort:** Eingabe als Koordinaten (Grad oder Stunden/Grad), Katalognummer
+  (M, NGC, IC, Sharpless - aufgeloest ueber NGC 2000.0 `VII/118` und `VII/20`
+  bei VizieR, also ohne SIMBAD) oder Eigenname (`PS_ALIASES`, deutsch und
+  englisch). Alles andere geht an den Namensdienst Sesame; der haengt an
+  SIMBAD und war am 27.12. nicht erreichbar, dieser Weg ist deshalb nur gegen
+  das bekannte Antwortformat gebaut, nicht live geprueft.
+  NGC 2000.0 fuehrt `Name` fuenfstellig: `" 1976"`, `"  224"`, `"I 434"`,
+  `"I4715"` - nur die exakte Form trifft.
+- **Hinweis aus dem FITS-Kopf** (`psHintFromHeader`): beim Laden eines
+  FITS-Bildes ohne Loesung und beim Knopf "Plate-Solve laden" mit einer Datei
+  ohne Loesung. Dann genuegt ein Klick, ohne Eingabe.
+- **Datenschutz:** an den Katalogserver gehen nur Koordinaten und Suchradius.
+
+Geprueft: 82 kuenstliche Aufnahmen aus echten Katalogsternen (10 Himmelsgegenden,
+Feldhoehe 0,25 bis 25 Grad, gedreht, gespiegelt, Hochformat, mit Verzeichnung)
+auf Zehntelpixel geloest, Rechenzeit unter 0,2 s. Das Demo-Bild mit "M 42":
+6,8 Bogensekunden neben der Loesung von astrometry.net (1,3 Pixel), Gaia-Abgleich
+danach 99 %. Die Datei des Nutzers ohne Eingabe: 0,2 Bogensekunden neben
+PixInsights Bildmitte, Massstab auf 0,02 % gleich. Nicht geloest wurden nur
+kuenstliche Aufnahmen mit unter 16 Sternen (Dunkelwolke, Katalog des
+Pruefstands zu flach).
+
+Offen, nicht Teil von a19:
+- PixInsight schreibt `ROWORDER = 'TOP-DOWN'`; `decodeFits` spiegelt trotzdem
+  senkrecht. Solche FITS erscheinen in AstroFly gespiegelt (der Loeser meldet
+  bei der Nutzerdatei "gespiegelt"). Eine Korrektur dreht bestehende Projekte
+  um und braucht deshalb eine Uebergangsregel.
+- XISF direkt lesen (dort liegt PixInsights Loesung) - braucht eine echte
+  Beispieldatei zum Pruefen.
+
 ## Stand a18 (27.12.2026): Plate-Solve-Leser
 
 Anlass: Ein Nutzer bekam "Could not read a TAN plate-solve solution from this
