@@ -269,6 +269,12 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   Aufbau, Prüfungen und die Reihenfolge für den echten Umzug stehen in
   `alpha/ALPHA.md` (Stand a17). Die Domain-Einstellung bei GitHub macht Michael
   selbst (die Pages-API ist für Sitzungen gesperrt)
+- **Plate-Solve-Leser (Alpha a18 und Beta b4, noch nicht live):** `readWcsFile`
+  liest den Header bis END, die Textform von ASTAP (`.wcs` ohne `-wcs`, `.ini`),
+  weitere Abschnitte (komprimierte FITS) und Zahlen mit Exponent "D"; Fehler
+  tragen `kind` (`nosol`, `proj`, `notfits`) und werden als eigene Meldung
+  gezeigt. Der synchrone `parseWcsHeader` (Bild-Lader, Demo) nutzt denselben
+  Kern `wcsFromHeader`. Einzelheiten in `alpha/ALPHA.md` (Stand a18)
 - Katalogserver im Browser (Stand Oktober 2026): ESA-Gaia-TAP sendet keinen
   CORS-Header, TAPVizieR sendet ihn doppelt (`*, *`) – beides blockt der
   Browser. Funktionieren: VizieR-ASU (`vizier.cds.unistra.fr/viz-bin/asu-tsv`),
