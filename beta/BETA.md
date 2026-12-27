@@ -7,6 +7,17 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
+## Stand b5 (27.12.2026): Plate-Solving in der App
+
+Nur das Plate-Solving aus Alpha a19, von Michael fuer die Beta freigegeben;
+das Umzugspaket (a17) ist weiterhin nicht enthalten. Im Daten-Tab loest
+"Bild in AstroFly loesen" das geladene Bild selbst: Ort aus der Eingabe
+(Koordinaten, M/NGC/IC/Sharpless, gaengige Eigennamen) oder aus dem FITS-Kopf.
+Anlass war ein Beta-Nutzer mit PixInsight 1.9.6, dessen FITS keine Loesung
+enthaelt. Uebertragen als Patch der Alpha-Aenderung (`app.js`, `i18n.js`)
+plus `platesolve.js`, Oberflaeche und Service Worker; Einzelheiten in
+`alpha/ALPHA.md` (Stand a19). Live hat es noch nicht.
+
 ## Stand b4 (27.12.2026): Plate-Solve-Leser
 
 Nur der Fix aus Alpha a18, von Michael fuer die Beta freigegeben; das

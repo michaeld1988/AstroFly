@@ -225,9 +225,10 @@ const I18N = {
       autoOn: "Always on",
       gaiaHint: "Real star distances (Gaia): load a plate-solved version of your image (FITS from ASTAP, PixInsight or Siril, or a .wcs file from astrometry.net) – AstroFly then matches your detected stars against the ESA Gaia catalog and assigns each one its real measured distance. The 3D layers follow the actual depth of the sky. Requires an internet connection for the catalog query; only sky coordinates are transferred, never your image.",
       gaiaHelpBtn: "Where do I get a plate-solved file?",
-      gaiaHelpText: "A plate-solved file is your image with its sky position stored in the header – most astrophotographers already have one:<br><br>" +
+      gaiaHelpText: "<b>Easiest:</b> enter the object name in the field below and let AstroFly solve the image itself.<br><br>" +
+        "A plate-solved file is your image with its sky position stored in the header – most astrophotographers already have one:<br><br>" +
         "<b>Siril:</b> plate-solve the image (Image Processing → Astrometry) and save as <b>.fit/.fits</b> – done.<br>" +
-        "<b>PixInsight:</b> run the <b>ImageSolver</b> script (Script → Image Analysis), then save as <b>FITS</b> (not XISF – AstroFly can't read XISF headers).<br>" +
+        "<b>PixInsight:</b> since version 1.8.9-2 PixInsight keeps its solution in XISF only and no longer writes it into FITS files. Use the field below instead, or solve the image once with ASTAP or Siril.<br>" +
         "<b>ASTAP:</b> open the image, solve it, save as FITS – or use the small <b>.wcs</b> file ASTAP writes next to the image.<br>" +
         "<b>No software?</b> Upload your image at <b>nova.astrometry.net</b> (free) and download the <b>wcs.fits</b> file after solving.<br><br>" +
         "Important: the solved file must show the <b>same framing</b> as your starless/star mask (crop before solving if you crop). A different resolution is fine – AstroFly rescales automatically. You can pick the full-size solved FITS: only the tiny header is read, never the image data.",
@@ -238,9 +239,24 @@ const I18N = {
       gaiaWcsOk: (name) => `Plate-solve solution loaded (${name}) – ready to match.`,
       gaiaWcsAuto: (name) => `Plate-solve solution found in ${name} – science features are ready.`,
       gaiaWcsErr: "Could not read a TAN plate-solve solution from this file.",
-      gaiaWcsNoSol: "This file contains no plate-solve solution. Solve the image first (ASTAP, Siril or PixInsight) and save it as FITS.",
+      gaiaWcsNoSol: "This file contains no plate-solve solution. Enter the object in the field below and let AstroFly solve the image. Note for PixInsight: it no longer writes its solution into FITS files.",
       gaiaWcsProj: (p) => `This solution uses the projection ${p}. AstroFly needs the standard projection TAN (gnomonic). Solve the image again with that projection.`,
       gaiaWcsNotFits: "This is not a FITS or WCS file. AstroFly reads the solution from FITS files (.fit, .fits) and from .wcs files.",
+      gaiaWcsNoSolHint: "This file contains no plate-solve solution, but it says where the telescope pointed. Click “Solve image in AstroFly” below.",
+      psTip: "No solved file? Enter the object in your image (M 42, NGC 7000, IC 1396, Sh2-155, Horsehead …) or its coordinates. AstroFly compares the brightest stars with a star catalog and works out position, scale and rotation. Only coordinates are sent to the catalog server, never your image.",
+      psNameLbl: "Object",
+      psNamePh: "M 42, NGC 7000 … or coordinates",
+      psHintPh: () => "Position taken from file",
+      psBtn: "Solve image in AstroFly",
+      psNeedStars: "Load your images first. Solving needs the stars from your star mask.",
+      psNeedName: "Enter the object in your image or its coordinates, for example M 42.",
+      psLookup: (n) => `Looking up ${n} …`,
+      psSolving: (h) => `Solving: comparing the stars with the catalog, field about ${h < 1 ? h.toFixed(1) : Math.round(h)}° high …`,
+      psSolved: (w, h, s, n) => `Solved in AstroFly: field ${w.toFixed(2)}° × ${h.toFixed(2)}°, ${s.toFixed(2)}″ per pixel, ${n} stars matched. Ready to match.`,
+      psNoMatch: (n) => `Could not solve the image around ${n}. Is that object in the picture? If it is, load a solved file instead.`,
+      psNoName: (n) => `Unknown object: ${n}. Try a catalog number such as M 42, NGC 7000, IC 1396 or Sh2-155, or enter coordinates.`,
+      psNameDown: (n) => `The name service does not answer right now, so ${n} could not be looked up. Catalog numbers (M, NGC, IC, Sh2) and coordinates work without it.`,
+      psDown: "The star catalog servers do not answer right now. Please try again later.",
       gaiaQuerying: (done, total) => (total ? `Querying the Gaia catalog … ${done}/${total} sections` : "Querying the Gaia catalog …"),
       gaiaNoMatch: "Too few stars matched – does the solution belong to this image?",
       gaiaTimeout: "The Gaia catalog servers are not responding right now – this is not your connection. Please try again in a few minutes.",
@@ -771,9 +787,10 @@ const I18N = {
       autoOn: "Immer aktiv",
       gaiaHint: "Echte Sternentfernungen (Gaia): Lade eine geplatesolvte Version deines Bildes (FITS aus ASTAP, PixInsight oder Siril, oder eine .wcs-Datei von astrometry.net) – AstroFly gleicht die erkannten Sterne dann mit dem ESA-Gaia-Katalog ab und weist jedem seine echte gemessene Entfernung zu. Die 3D-Ebenen folgen der tatsächlichen Tiefe des Himmels. Für die Katalog-Abfrage ist eine Internetverbindung nötig; übertragen werden nur Himmelskoordinaten, nie dein Bild.",
       gaiaHelpBtn: "Woher bekomme ich eine geplatesolvte Datei?",
-      gaiaHelpText: "Eine geplatesolvte Datei ist dein Bild mit seiner Himmelsposition im Header – die meisten Astrofotografen haben sie schon:<br><br>" +
+      gaiaHelpText: "<b>Am einfachsten:</b> Gib unten den Objektnamen ein und lass AstroFly das Bild selbst lösen.<br><br>" +
+        "Eine geplatesolvte Datei ist dein Bild mit seiner Himmelsposition im Header – die meisten Astrofotografen haben sie schon:<br><br>" +
         "<b>Siril:</b> Bild platesolven (Bildverarbeitung → Astrometrie) und als <b>.fit/.fits</b> speichern – fertig.<br>" +
-        "<b>PixInsight:</b> das Skript <b>ImageSolver</b> ausführen (Script → Image Analysis), dann als <b>FITS</b> speichern (nicht XISF – dessen Header kann AstroFly nicht lesen).<br>" +
+        "<b>PixInsight:</b> Seit Version 1.8.9-2 behält PixInsight seine Lösung nur noch in XISF und schreibt sie nicht mehr in FITS-Dateien. Nimm stattdessen das Feld unten, oder löse das Bild einmal mit ASTAP oder Siril.<br>" +
         "<b>ASTAP:</b> Bild öffnen, solven, als FITS speichern – oder die kleine <b>.wcs</b>-Datei nehmen, die ASTAP neben das Bild legt.<br>" +
         "<b>Keine Software?</b> Bild auf <b>nova.astrometry.net</b> hochladen (kostenlos) und nach dem Solven die Datei <b>wcs.fits</b> herunterladen.<br><br>" +
         "Wichtig: Die gesolvte Datei muss denselben <b>Bildausschnitt</b> zeigen wie Starless/Sternmaske (bei Crop: vor dem Solven zuschneiden). Eine andere Auflösung ist egal – AstroFly rechnet automatisch um. Du kannst bedenkenlos das große gesolvte FITS auswählen: Es wird nur der winzige Header gelesen, nie die Bilddaten.",
@@ -784,9 +801,24 @@ const I18N = {
       gaiaWcsOk: (name) => `Plate-Solve-Lösung geladen (${name}) – bereit zum Abgleich.`,
       gaiaWcsAuto: (name) => `Plate-Solve-Lösung aus ${name} übernommen – die Wissenschafts-Funktionen sind startklar.`,
       gaiaWcsErr: "Aus dieser Datei ließ sich keine TAN-Plate-Solve-Lösung lesen.",
-      gaiaWcsNoSol: "Diese Datei enthält keine Plate-Solve-Lösung. Löse das Bild zuerst (ASTAP, Siril oder PixInsight) und speichere es als FITS.",
+      gaiaWcsNoSol: "Diese Datei enthält keine Plate-Solve-Lösung. Gib unten das Objekt ein und lass AstroFly das Bild lösen. Hinweis zu PixInsight: Es schreibt seine Lösung nicht mehr in FITS-Dateien.",
       gaiaWcsProj: (p) => `Diese Lösung nutzt die Projektion ${p}. AstroFly braucht die Standardprojektion TAN (gnomonisch). Löse das Bild noch einmal mit dieser Projektion.`,
       gaiaWcsNotFits: "Das ist keine FITS- oder WCS-Datei. AstroFly liest die Lösung aus FITS-Dateien (.fit, .fits) und aus .wcs-Dateien.",
+      gaiaWcsNoSolHint: "Diese Datei enthält keine Plate-Solve-Lösung, aber die Position des Teleskops. Klicke unten auf „Bild in AstroFly lösen“.",
+      psTip: "Keine gelöste Datei? Gib das Objekt in deinem Bild ein (M 42, NGC 7000, IC 1396, Sh2-155, Pferdekopf …) oder seine Koordinaten. AstroFly vergleicht die hellsten Sterne mit einem Sternkatalog und bestimmt Lage, Maßstab und Drehung. An den Katalogserver gehen nur Koordinaten, nie dein Bild.",
+      psNameLbl: "Objekt",
+      psNamePh: "M 42, NGC 7000 … oder Koordinaten",
+      psHintPh: () => "Ort aus Datei übernommen",
+      psBtn: "Bild in AstroFly lösen",
+      psNeedStars: "Lade zuerst deine Bilder. Zum Lösen braucht AstroFly die Sterne aus deiner Sternmaske.",
+      psNeedName: "Gib das Objekt in deinem Bild oder seine Koordinaten ein, zum Beispiel M 42.",
+      psLookup: (n) => `Suche ${n} …`,
+      psSolving: (h) => `Löse: vergleiche die Sterne mit dem Katalog, Feld etwa ${h < 1 ? h.toFixed(1).replace(".", ",") : Math.round(h)}° hoch …`,
+      psSolved: (w, h, s, n) => `In AstroFly gelöst: Feld ${w.toFixed(2).replace(".", ",")}° × ${h.toFixed(2).replace(".", ",")}°, ${s.toFixed(2).replace(".", ",")}″ je Pixel, ${n} Sterne zugeordnet. Bereit zum Abgleich.`,
+      psNoMatch: (n) => `Das Bild ließ sich um ${n} nicht lösen. Ist das Objekt im Bild? Wenn ja, lade stattdessen eine gelöste Datei.`,
+      psNoName: (n) => `Unbekanntes Objekt: ${n}. Versuche eine Katalognummer wie M 42, NGC 7000, IC 1396 oder Sh2-155, oder gib Koordinaten ein.`,
+      psNameDown: (n) => `Der Namensdienst antwortet gerade nicht, ${n} ließ sich deshalb nicht nachschlagen. Katalognummern (M, NGC, IC, Sh2) und Koordinaten gehen auch ohne ihn.`,
+      psDown: "Die Server des Sternkatalogs antworten gerade nicht. Bitte versuche es später noch einmal.",
       gaiaQuerying: (done, total) => (total ? `Frage den Gaia-Katalog ab … ${done}/${total} Bereiche` : "Frage den Gaia-Katalog ab …"),
       gaiaNoMatch: "Zu wenige Sterne zugeordnet – gehört die Lösung zu diesem Bild?",
       gaiaTimeout: "Die Gaia-Katalogserver antworten gerade nicht – das liegt nicht an deiner Verbindung. Bitte in ein paar Minuten erneut versuchen.",
