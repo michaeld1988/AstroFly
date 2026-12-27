@@ -7,6 +7,19 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
+## Stand b6 (27.12.2026): XISF direkt lesen
+
+Nur die XISF-Unterstuetzung aus Alpha a20, von Michael fuer die Beta
+freigegeben; das Umzugspaket (a17) ist weiterhin nicht enthalten. PixInsights
+Format laesst sich jetzt wie FITS oder TIFF laden (Starless, Sternmaske,
+einzelnes Bild, "Plate-Solve laden"); die Bildposition aus dem Kopf reicht dem
+eigenen Plate-Solving. Uebertragen als Patch der Alpha-Aenderung (`app.js`,
+`i18n.js`) plus `vendor/fzstd.js`, Dateiauswahl und Service Worker. Dabei
+auch die geradegezogenen Hinweise aus a20 ("im Feld Objekt" statt "unten")
+und die Formatliste ueber den Ladeknoepfen, die jetzt XISF nennt.
+Einzelheiten in `alpha/ALPHA.md` (Stand a20). Noch nicht mit einer echten
+Datei aus PixInsight geprueft. Live hat es noch nicht.
+
 ## Stand b5 (27.12.2026): Plate-Solving in der App
 
 Nur das Plate-Solving aus Alpha a19, von Michael fuer die Beta freigegeben;

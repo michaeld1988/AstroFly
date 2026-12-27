@@ -774,10 +774,10 @@ async function testChannel(browser, base, channel) {
           down ? "Katalogserver antworten nicht (uebersprungen)" : JSON.stringify(real));
       }
     }
-    // XISF (PixInsight) direkt lesen - vorerst nur Alpha. Die Pruefdateien unter tests/fixtures/xisf
+    // XISF (PixInsight) direkt lesen - Alpha und Beta. Die Pruefdateien unter tests/fixtures/xisf
     // stammen aus einer unabhaengigen Bibliothek (Python-Paket xisf), drei Sonderfaelle sind von Hand
     // gebaut und von ihr zurueckgelesen. Bildinhalt nach fester Formel, hier nachgerechnet
-    if (channel === "alpha") {
+    if (channel !== "root") {
       const xf = await page.evaluate(async () => {
         const W = 64, H = 48, plane = W * H;
         const smooth = (x, y, c) => (x * 7 + y * 13 + c * 29) % 251;

@@ -11,6 +11,11 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a21 (27.12.2026): Formatliste nennt XISF
+
+Nur ein Wort: Die Zeile ueber den Ladeknoepfen lautet jetzt "(TIFF, FITS,
+XISF, PNG, JPG)". Zugleich ging XISF als Beta b6 in die Beta.
+
 ## Stand a20 (27.12.2026): XISF direkt lesen
 
 PixInsights eigenes Format laesst sich jetzt wie FITS oder TIFF laden: als
