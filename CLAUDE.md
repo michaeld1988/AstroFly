@@ -285,6 +285,12 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   Lehre: PixInsight schreibt seit 1.8.9-2 keine WCS mehr in FITS, nur noch die
   Bildmitte und Brennweite. Verfahren, Messwerte und offene Punkte (ROWORDER,
   XISF) in `alpha/ALPHA.md` (Stand a19)
+- **Automatisch platesolven (Alpha a23, noch nicht in Beta/Live):** Koordinaten
+  aus dem Dateikopf stehen von selbst im Objektfeld (`psAutoFill`), ein Haken
+  im Abschnitt "Bilder laden" loest nach dem Laden ohne Zutun (`autoSolve`).
+  Ohne Ort wird nach dem Objekt gefragt. Welche Loesung bleibt und wann neu
+  geloest wird, regelt `wcsIsCurrent`. Einzelheiten in `alpha/ALPHA.md`
+  (Stand a23)
 - **XISF (Alpha a20 und Beta b6, noch nicht live):** `decodeXisf` in `app.js` liest
   PixInsights Format direkt (alle Standard-Kompressionen, `vendor/fzstd.js` für
   Zstandard, eigener LZ4-Entpacker). Prüfdateien in `tests/fixtures/xisf/`,
