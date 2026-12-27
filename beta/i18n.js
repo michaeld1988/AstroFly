@@ -228,7 +228,7 @@ const I18N = {
       gaiaHelpText: "<b>Easiest:</b> enter the object name in the field below and let AstroFly solve the image itself.<br><br>" +
         "A plate-solved file is your image with its sky position stored in the header – most astrophotographers already have one:<br><br>" +
         "<b>Siril:</b> plate-solve the image (Image Processing → Astrometry) and save as <b>.fit/.fits</b> – done.<br>" +
-        "<b>PixInsight:</b> since version 1.8.9-2 PixInsight keeps its solution in XISF only and no longer writes it into FITS files. Use the field below instead, or solve the image once with ASTAP or Siril.<br>" +
+        "<b>PixInsight:</b> load your XISF or FITS files as they are. Since version 1.8.9-2 PixInsight no longer writes its solution into FITS files, but AstroFly takes the image position from the file and solves the image itself with one click below.<br>" +
         "<b>ASTAP:</b> open the image, solve it, save as FITS – or use the small <b>.wcs</b> file ASTAP writes next to the image.<br>" +
         "<b>No software?</b> Upload your image at <b>nova.astrometry.net</b> (free) and download the <b>wcs.fits</b> file after solving.<br><br>" +
         "Important: the solved file must show the <b>same framing</b> as your starless/star mask (crop before solving if you crop). A different resolution is fine – AstroFly rescales automatically. You can pick the full-size solved FITS: only the tiny header is read, never the image data.",
@@ -239,10 +239,10 @@ const I18N = {
       gaiaWcsOk: (name) => `Plate-solve solution loaded (${name}) – ready to match.`,
       gaiaWcsAuto: (name) => `Plate-solve solution found in ${name} – science features are ready.`,
       gaiaWcsErr: "Could not read a TAN plate-solve solution from this file.",
-      gaiaWcsNoSol: "This file contains no plate-solve solution. Enter the object in the field below and let AstroFly solve the image. Note for PixInsight: it no longer writes its solution into FITS files.",
+      gaiaWcsNoSol: "This file contains no plate-solve solution. Enter the object in the “Object” field and let AstroFly solve the image. Note for PixInsight: it no longer writes its solution into FITS files.",
       gaiaWcsProj: (p) => `This solution uses the projection ${p}. AstroFly needs the standard projection TAN (gnomonic). Solve the image again with that projection.`,
-      gaiaWcsNotFits: "This is not a FITS or WCS file. AstroFly reads the solution from FITS files (.fit, .fits) and from .wcs files.",
-      gaiaWcsNoSolHint: "This file contains no plate-solve solution, but it says where the telescope pointed. Click “Solve image in AstroFly” below.",
+      gaiaWcsNotFits: "This is not a FITS, XISF or WCS file. AstroFly reads the solution or the image position from FITS files (.fit, .fits), XISF files and .wcs files.",
+      gaiaWcsNoSolHint: "This file contains no plate-solve solution, but it says where the telescope pointed. Now click “Solve image in AstroFly”.",
       psTip: "No solved file? Enter the object in your image (M 42, NGC 7000, IC 1396, Sh2-155, Horsehead …) or its coordinates. AstroFly compares the brightest stars with a star catalog and works out position, scale and rotation. Only coordinates are sent to the catalog server, never your image.",
       psNameLbl: "Object",
       psNamePh: "M 42, NGC 7000 … or coordinates",
@@ -488,6 +488,10 @@ const I18N = {
       restartTitle: "Restart",
       webgl2: "WebGL2 is not supported by this browser.",
       tiffError: "Could not read TIFF file",
+      xisfBad: "this is not a valid XISF file",
+      xisfBroken: "the image data in this XISF file is damaged or incomplete",
+      xisfCodec: (c) => `unknown compression "${c}". Save the file in PixInsight without compression or with zlib, LZ4 or Zstandard`,
+      xisfFormat: (f) => `XISF images of the kind "${f}" are not supported. AstroFly reads 2D images with 8, 16 or 32 bit integers or 32/64 bit floats`,
       sec8: "Feedback",
       feedbackNote: "Found a bug or have an idea? Your report helps make AstroFly better. Technical details (browser, GPU) are pre-filled – nothing is sent automatically.",
       feedbackGithub: "Report on GitHub",
@@ -790,7 +794,7 @@ const I18N = {
       gaiaHelpText: "<b>Am einfachsten:</b> Gib unten den Objektnamen ein und lass AstroFly das Bild selbst lösen.<br><br>" +
         "Eine geplatesolvte Datei ist dein Bild mit seiner Himmelsposition im Header – die meisten Astrofotografen haben sie schon:<br><br>" +
         "<b>Siril:</b> Bild platesolven (Bildverarbeitung → Astrometrie) und als <b>.fit/.fits</b> speichern – fertig.<br>" +
-        "<b>PixInsight:</b> Seit Version 1.8.9-2 behält PixInsight seine Lösung nur noch in XISF und schreibt sie nicht mehr in FITS-Dateien. Nimm stattdessen das Feld unten, oder löse das Bild einmal mit ASTAP oder Siril.<br>" +
+        "<b>PixInsight:</b> Lade deine XISF- oder FITS-Dateien so, wie sie sind. Seit Version 1.8.9-2 schreibt PixInsight seine Lösung nicht mehr in FITS-Dateien, AstroFly nimmt aber die Bildposition aus der Datei und löst das Bild mit einem Klick unten selbst.<br>" +
         "<b>ASTAP:</b> Bild öffnen, solven, als FITS speichern – oder die kleine <b>.wcs</b>-Datei nehmen, die ASTAP neben das Bild legt.<br>" +
         "<b>Keine Software?</b> Bild auf <b>nova.astrometry.net</b> hochladen (kostenlos) und nach dem Solven die Datei <b>wcs.fits</b> herunterladen.<br><br>" +
         "Wichtig: Die gesolvte Datei muss denselben <b>Bildausschnitt</b> zeigen wie Starless/Sternmaske (bei Crop: vor dem Solven zuschneiden). Eine andere Auflösung ist egal – AstroFly rechnet automatisch um. Du kannst bedenkenlos das große gesolvte FITS auswählen: Es wird nur der winzige Header gelesen, nie die Bilddaten.",
@@ -801,10 +805,10 @@ const I18N = {
       gaiaWcsOk: (name) => `Plate-Solve-Lösung geladen (${name}) – bereit zum Abgleich.`,
       gaiaWcsAuto: (name) => `Plate-Solve-Lösung aus ${name} übernommen – die Wissenschafts-Funktionen sind startklar.`,
       gaiaWcsErr: "Aus dieser Datei ließ sich keine TAN-Plate-Solve-Lösung lesen.",
-      gaiaWcsNoSol: "Diese Datei enthält keine Plate-Solve-Lösung. Gib unten das Objekt ein und lass AstroFly das Bild lösen. Hinweis zu PixInsight: Es schreibt seine Lösung nicht mehr in FITS-Dateien.",
+      gaiaWcsNoSol: "Diese Datei enthält keine Plate-Solve-Lösung. Gib das Objekt im Feld „Objekt“ ein und lass AstroFly das Bild lösen. Hinweis zu PixInsight: Es schreibt seine Lösung nicht mehr in FITS-Dateien.",
       gaiaWcsProj: (p) => `Diese Lösung nutzt die Projektion ${p}. AstroFly braucht die Standardprojektion TAN (gnomonisch). Löse das Bild noch einmal mit dieser Projektion.`,
-      gaiaWcsNotFits: "Das ist keine FITS- oder WCS-Datei. AstroFly liest die Lösung aus FITS-Dateien (.fit, .fits) und aus .wcs-Dateien.",
-      gaiaWcsNoSolHint: "Diese Datei enthält keine Plate-Solve-Lösung, aber die Position des Teleskops. Klicke unten auf „Bild in AstroFly lösen“.",
+      gaiaWcsNotFits: "Das ist keine FITS-, XISF- oder WCS-Datei. AstroFly liest die Lösung oder die Bildposition aus FITS-Dateien (.fit, .fits), XISF-Dateien und .wcs-Dateien.",
+      gaiaWcsNoSolHint: "Diese Datei enthält keine Plate-Solve-Lösung, aber die Position des Teleskops. Klicke jetzt auf „Bild in AstroFly lösen“.",
       psTip: "Keine gelöste Datei? Gib das Objekt in deinem Bild ein (M 42, NGC 7000, IC 1396, Sh2-155, Pferdekopf …) oder seine Koordinaten. AstroFly vergleicht die hellsten Sterne mit einem Sternkatalog und bestimmt Lage, Maßstab und Drehung. An den Katalogserver gehen nur Koordinaten, nie dein Bild.",
       psNameLbl: "Objekt",
       psNamePh: "M 42, NGC 7000 … oder Koordinaten",
@@ -1050,6 +1054,10 @@ const I18N = {
       restartTitle: "Von vorn",
       webgl2: "WebGL2 wird von diesem Browser nicht unterstützt.",
       tiffError: "TIFF konnte nicht gelesen werden",
+      xisfBad: "das ist keine gültige XISF-Datei",
+      xisfBroken: "die Bilddaten in dieser XISF-Datei sind beschädigt oder unvollständig",
+      xisfCodec: (c) => `unbekannte Kompression „${c}“. Speichere die Datei in PixInsight ohne Kompression oder mit zlib, LZ4 oder Zstandard`,
+      xisfFormat: (f) => `XISF-Bilder der Art „${f}“ werden nicht unterstützt. AstroFly liest 2D-Bilder mit 8, 16 oder 32 Bit Ganzzahlen oder 32/64 Bit Gleitkomma`,
       sec8: "Feedback",
       feedbackNote: "Fehler gefunden oder eine Idee? Dein Bericht hilft, AstroFly besser zu machen. Technische Angaben (Browser, GPU) werden vorausgefüllt – es wird nichts automatisch gesendet.",
       feedbackGithub: "Auf GitHub melden",
