@@ -825,6 +825,94 @@ async function testChannel(browser, base, channel) {
         xf.hint === "83.8600 -4.7764" && xf.wcs === "83.82 -5.39 64x48" && xf.head === "wcs 83.82 | nosol hint | nosol" && xf.cut && xf.other && xf.codec,
         JSON.stringify({ hinweis: xf.hint, wcs: xf.wcs, kopf: xf.head, abgeschnitten: xf.cut, fremd: xf.other, kompression: xf.codec }));
     }
+    // Automatisch platesolven (vorerst nur Alpha): der Ort aus dem Dateikopf steht im Objektfeld, der Haken im
+    // Abschnitt "Bilder laden" loest nach dem Laden von selbst. Loeser und Namenssuche sind hier ersetzt -
+    // geprueft wird der Ablauf darum herum (wann geloest wird, wann gefragt, wann eine Loesung bleibt)
+    if (channel === "alpha") {
+      const fmt = await page.evaluate(() => {
+        const bad = [];
+        for (const [ra, dec] of [[83.8600437, -4.7763614], [0, 0], [359.99999, 89.99999], [10.68471, 41.26875], [201.365, -43.0192], [83.82, -0.0001], [359.9999999, -0.4], [299.999999, 5.999999]]) {
+          const txt = psFormatCoords(ra, dec), b = psParseCoords(txt);
+          const dra = b ? ((b.ra - ra + 540) % 360 - 180) * 3600 * Math.cos(dec * Math.PI / 180) : 99, dd = b ? (b.dec - dec) * 3600 : 99;
+          if (!(Math.abs(dra) < 1 && Math.abs(dd) < 0.6)) bad.push(txt);
+        }
+        return { bad, text: psFormatCoords(83.8600437, -4.7763614), obj: [{ OBJECT: " NGC  7000 " }, { OBJECT: "Light" }, { OBJECT: "42" }, {}].map((h) => psObjectFromHeader(h)).join("|") };
+      });
+      check(channel, "Automatisch loesen: Koordinaten-Schreibweise fuers Objektfeld wird wieder eingelesen, Objektname aus dem Kopf ohne Platzhalter",
+        fmt.bad.length === 0 && fmt.text === "05h 35m 26.4s \u221204\u00b0 46\u2032 35\u2033" && fmt.obj === "NGC 7000|||", JSON.stringify(fmt));
+
+      const fx = (n) => path.join(ROOT, "tests", "fixtures", "xisf", n);
+      const snap = () => page.evaluate(() => ({ key: autoSolveMsg && autoSolveMsg.key, text: $("autoSolveStatus").hidden ? "" : $("autoSolveStatus").textContent, err: $("autoSolveStatus").classList.contains("error"),
+        feld: $("psName").value, feld2: $("psNameLoad").value, wcs: state.wcs ? state.wcs._name : null, aktuell: wcsIsCurrent(), calls: __ps.calls.length, box: !$("autoSolveBox").hidden }));
+      const quiet = async () => { await page.waitForFunction(() => !state.solving, null, { timeout: 30000 }); await page.waitForTimeout(150); };
+      // Ausgangslage: Demo geladen, keine Loesung, Feld leer; Haken setzen -> es fehlt der Ort, also die Frage nach dem Objekt
+      await page.evaluate(() => {
+        window.__ps = { solve: psSolve, resolve: psResolve, calls: [] };
+        psSolve = async (o) => {
+          __ps.calls.push({ ra: o.hint.ra, dec: o.hint.dec, n: o.stars.length });
+          const sc = 2 / o.width;
+          return { crval1: o.hint.ra, crval2: o.hint.dec, crpix1: o.width / 2, crpix2: o.height / 2, cd: [-sc, 0, 0, -sc], icd: [-1 / sc, 0, 0, -1 / sc], naxis1: o.width, naxis2: o.height,
+            solver: { matched: 50, inField: 80, rmsArcsec: 1, arcsecPerPx: sc * 3600, fieldW: 2, fieldH: 2 * o.height / o.width, mirrored: false } };
+        };
+        psResolve = async (text) => { if (/^M ?42$/i.test(String(text).trim())) return { ra: 83.82, dec: -5.39, label: "M 42" }; throw psError("noname"); };
+        state.wcs = null; state.wcsFrom = null; state.solveHint = null; state.solveObject = null; state.solveFill = ""; psNameSet(""); gaiaTransient = null;
+        if (!$("ctlAutoSolve").checked) $("ctlAutoSolve").click();
+      });
+      await quiet();
+      const a0 = await snap();
+      // 1) Bild mit Ort im Kopf: Koordinaten stehen im Feld (beide Felder), geloest wird ohne Zutun mit dem genauen Wert aus der Datei
+      await page.setInputFiles("#fileStarless", fx("rgb_f32_zstd_sh.xisf"));
+      await page.waitForFunction(() => state.wcs && state.wcs._name === "AstroFly: rgb_f32_zstd_sh.xisf", null, { timeout: 30000 }).catch(() => null);
+      await quiet();
+      const a1 = { ...(await snap()), ...(await page.evaluate(() => ({ ra: __ps.calls[0] && +__ps.calls[0].ra.toFixed(4), want: t("psSolved", 2, 2 * state.stars.height / state.stars.width, 2 / state.stars.width * 3600, 50) }))) };
+      // 2) neues Starless ohne Kopfdaten: der automatische Eintrag verschwindet, die Loesung gehoert zur Sternmaske und bleibt
+      await page.setInputFiles("#fileStarless", fx("gray_u8_plain.xisf"));
+      await page.waitForFunction(() => state.solveHint === null && $("nameStarless").textContent.startsWith("gray_u8_plain"), null, { timeout: 30000 }).catch(() => null);
+      await quiet();
+      const a2 = await snap();
+      // 3) neue Sternmaske: die Loesung ist veraltet; ohne Ort und ohne Eintrag wird nach dem Objekt gefragt
+      const seq = await page.evaluate(() => state.slotSeq.stars);
+      await page.setInputFiles("#fileStars", path.join(ROOT, channel, "demo", "orion_starmask.jpg"));
+      await page.waitForFunction((n) => state.slotSeq.stars > n && state.maskStarCount > 8, seq, { timeout: 60000 }).catch(() => null);
+      await quiet();
+      const a3 = await snap();
+      // 4) Objekt im Feld des Lade-Abschnitts eintragen (spiegelt in den Daten-Tab) und dort loesen
+      await page.evaluate(() => { const f = $("psNameLoad"); f.value = "M 42"; f.dispatchEvent(new Event("input", { bubbles: true })); $("btnSolveLoad").click(); });
+      await page.waitForFunction(() => state.wcs && state.wcs._name === "AstroFly: M 42", null, { timeout: 30000 }).catch(() => null);
+      await quiet();
+      const a4 = { ...(await snap()), ra: await page.evaluate(() => __ps.calls[1] && __ps.calls[1].ra) };
+      // 5) Sternmaske ohne Sterne: Fehlermeldung statt eines Loeseversuchs
+      const black = await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 96; c.height = 64; const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, 96, 64); return c.toDataURL("image/png").split(",")[1]; });
+      await page.setInputFiles("#fileStars", { name: "leer.png", mimeType: "image/png", buffer: Buffer.from(black, "base64") });
+      await page.waitForFunction(() => $("nameStars").textContent.startsWith("leer.png"), null, { timeout: 30000 }).catch(() => null);
+      await quiet();
+      const a5 = await snap();
+      // 6) Datei mit eigener Loesung im Kopf: sie gilt, es wird nicht geloest
+      await page.setInputFiles("#fileStarless", fx("rgb_f32_plain_wcs.xisf"));
+      await page.waitForFunction(() => state.wcs && state.wcs._name === "rgb_f32_plain_wcs.xisf", null, { timeout: 30000 }).catch(() => null);
+      await quiet();
+      const a6 = await snap();
+      // 7) Haken und zweites Feld gehoeren nicht in Projekte, Rueckgaengig oder die Aenderungsmarke; Haken aus = Block weg, Wahl gemerkt
+      const a7 = await page.evaluate(() => {
+        const c = captureControls(), marked = changedIn($("ctlAutoSolve").closest("section")).map((el) => el.id);
+        $("ctlAutoSolve").click();
+        const out = { inProjekt: "ctlAutoSolve" in c || "psNameLoad" in c, objektfeld: "psName" in c, marke: marked.includes("ctlAutoSolve"), box: !$("autoSolveBox").hidden, gemerkt: localStorage.getItem("astrofly-autosolve") };
+        psSolve = __ps.solve; psResolve = __ps.resolve;
+        return out;
+      });
+      check(channel, "Automatisch loesen: Ort aus dem Dateikopf wird eingetragen und ohne Zutun geloest; ohne Ort kommt die Frage nach dem Objekt",
+        a0.key === "autoSolveNeedName" && a0.box && a0.calls === 0 &&
+        a1.feld === "05h 35m 26.4s \u221204\u00b0 46\u2032 35\u2033" && a1.feld2 === a1.feld && a1.wcs === "AstroFly: rgb_f32_zstd_sh.xisf" && a1.calls === 1 && a1.ra === 83.86 && a1.text === a1.want && !a1.err && a1.aktuell &&
+        a3.key === "autoSolveNeedName" && a3.calls === 1 && !a3.aktuell &&
+        a4.feld === "M 42" && a4.wcs === "AstroFly: M 42" && a4.calls === 2 && a4.ra === 83.82 && a4.aktuell,
+        JSON.stringify({ haken: [a0.key, a0.calls], mitOrt: [a1.feld, a1.wcs, a1.calls, a1.ra, a1.text === a1.want], neueMaske: [a3.key, a3.calls, a3.aktuell], objekt: [a4.feld, a4.wcs, a4.calls, a4.ra] }));
+      check(channel, "Automatisch loesen: vorhandene Loesung bleibt, zu wenige Sterne geben eine Fehlermeldung, der Haken ist Browser-Einstellung",
+        a2.feld === "" && a2.key === "autoSolveHave" && a2.wcs === "AstroFly: rgb_f32_zstd_sh.xisf" && a2.calls === 1 && a2.aktuell &&
+        a5.key === "autoSolveFewStars" && a5.err && a5.calls === 2 &&
+        a6.key === "autoSolveHave" && a6.wcs === "rgb_f32_plain_wcs.xisf" && a6.calls === 2 && !a6.err &&
+        !a7.inProjekt && a7.objektfeld && !a7.marke && !a7.box && a7.gemerkt === "0",
+        JSON.stringify({ ohneKopf: [a2.feld, a2.key, a2.calls], leer: [a5.key, a5.err, a5.calls], eigene: [a6.key, a6.wcs, a6.calls], rest: a7 }));
+    }
     check(channel, "Keine JS-Fehler insgesamt", errors.length === 0, errors.slice(0, 2).join(" | "));
   } catch (e) {
     check(channel, "Ablauf", false, e.message.slice(0, 300));
