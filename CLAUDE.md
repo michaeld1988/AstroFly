@@ -13,7 +13,7 @@ kein Build-Schritt, alles läuft lokal im Browser.
 - Claude ist der alleinige Entwickler; Michael testet, gibt Feedback und
   entscheidet über Releases.
 
-## Kern-Features (Stand: 23. Dezember 2026, live v2026-12-23-2)
+## Kern-Features (Stand: 27. Dezember 2026, live v2026-12-27-1)
 
 **Neu mit v2026-12-23-1 (Beta b1/b2 = Alpha a14/a15 komplett live):**
 Wolken-Objekte (Tiefen-Engine v3), Look-Regler in Lightroom-Gruppen mit

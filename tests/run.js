@@ -222,7 +222,9 @@ async function testChannel(browser, base, channel) {
       for (let i = 0; i < 100 && ok && window.__savedBlob === null; i++) await new Promise((r) => setTimeout(r, 100));
       return { ok, size: window.__savedBlob, status: document.getElementById("exportStatus").textContent };
     });
-    check(channel, "Offline-Export liefert Datei", exp.ok === false || (exp.size > 2000), exp.ok === false ? "kein WebCodecs (uebersprungen)" : `${exp.size} Bytes`);
+    // die Fertig-Meldung nennt die Bildrate des Exports (hier 24), nicht fest 30
+    check(channel, "Offline-Export liefert Datei, Meldung nennt die gewaehlte Bildrate", exp.ok === false || (exp.size > 2000 && /\b24 fps\)/.test(exp.status)),
+      exp.ok === false ? "kein WebCodecs (uebersprungen)" : `${exp.size} Bytes | ${exp.status}`);
 
     // Exportgroessen: 21:9 in 4K waere 5040 x 2160 - so breit kodiert H.264 nicht, der Export
     // fiel still auf WebM zurueck. Die laengere Kante bleibt deshalb bei 3840 px

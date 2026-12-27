@@ -11,6 +11,14 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a22 (27.12.2026): Fertig-Meldung nennt die gewaehlte Bildrate
+
+Kleiner Fehler, in allen drei Kanaelen zugleich behoben (live v2026-12-27-1,
+Beta b7, Alpha a22): Nach einem Export mit 24, 25 oder 60 fps stand in der
+Meldung trotzdem "30 fps". Die Datei hatte schon immer die gewaehlte
+Bildrate, nur der Text war fest. `doneFps` bekommt die Bildrate jetzt
+uebergeben.
+
 ## Stand a21 (27.12.2026): Formatliste nennt XISF
 
 Nur ein Wort: Die Zeile ueber den Ladeknoepfen lautet jetzt "(TIFF, FITS,

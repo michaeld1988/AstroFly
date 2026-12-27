@@ -11626,7 +11626,7 @@ function exportFilename(ext) {
 /**
  * Bevorzugter Weg: deterministischer Offline-Export über WebCodecs.
  * Jedes Frame wird einzeln gerendert und kodiert – das Ergebnis ist auch
- * dann flüssig (30 fps), wenn der Rechner nicht in Echtzeit rendern kann.
+ * dann flüssig (gewählte Bildrate), wenn der Rechner nicht in Echtzeit rendern kann.
  * Gibt false zurück, wenn WebCodecs/H.264 nicht verfügbar ist.
  */
 // Safari/WebKit: Der WebCodecs-Export erzeugt dort MP4s mit fehlerhaften
@@ -11933,7 +11933,7 @@ async function exportOffline(w, h, fps) {
     const blob = new Blob([muxer.target.buffer], { type: "video/" + container });
     const name = exportFilename(container);
     saveBlob(blob, name);
-    endExport(t("doneFps", name, (blob.size / 1e6).toFixed(1)));
+    endExport(t("doneFps", name, (blob.size / 1e6).toFixed(1), fps));
   } catch (err) {
     console.error(err);
     try { encoder.close(); } catch { /* bereits geschlossen */ }
