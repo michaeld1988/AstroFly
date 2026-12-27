@@ -278,6 +278,16 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   tragen `kind` (`nosol`, `proj`, `notfits`) und werden als eigene Meldung
   gezeigt. Der synchrone `parseWcsHeader` (Bild-Lader, Demo) nutzt denselben
   Kern `wcsFromHeader`. Einzelheiten in `alpha/ALPHA.md` (Stand a18)
+- **Plate-Solving in der App (seit v2026-12-27-1 in allen Kanälen):**
+  `platesolve.js` (je Kanal) löst das Bild selbst, wenn ein grober Ort bekannt ist
+  (Eingabe: Koordinaten, M/NGC/IC/Sh2, Eigenname; oder `RA`/`DEC` aus einem
+  FITS-Kopf). Vierergruppen-Vergleich mit UCAC4, Tycho-2 oder Hipparcos über
+  `fetchCds("vizier", …)`, Ergebnis ist eine WCS wie aus einer Datei
+  (`state.wcs.solver` trägt die Kennzahlen). Neue Datei im Kanal: steht in
+  `sw.js` (SHELL_FILES), `tools/stamp-version.sh` und `tools/beta-to-live.py`.
+  Lehre: PixInsight schreibt seit 1.8.9-2 keine WCS mehr in FITS, nur noch die
+  Bildmitte und Brennweite. Verfahren, Messwerte und offene Punkte (ROWORDER,
+  XISF) in `alpha/ALPHA.md` (Stand a19)
 - Katalogserver im Browser (Stand Oktober 2026): ESA-Gaia-TAP sendet keinen
   CORS-Header, TAPVizieR sendet ihn doppelt (`*, *`) – beides blockt der
   Browser. Funktionieren: VizieR-ASU (`vizier.cds.unistra.fr/viz-bin/asu-tsv`),

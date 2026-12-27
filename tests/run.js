@@ -677,7 +677,7 @@ async function testChannel(browser, base, channel) {
         // die Demo-Loesung (Form von astrometry.net) muss unveraendert bleiben
         const demo = await readWcsFile(new File([await (await fetch("demo/orion.wcs")).arrayBuffer()], "orion.wcs"));
         out.demo = Math.abs(demo.crval1 - 84.079) < 0.01 && demo.naxis1 === 2000 ? "ok" : "falsch";
-        return { out, text: Array.from(text), ohne: Array.from(files.ohne) };
+        return { out, text: Array.from(text), ohne: Array.from(block([...base, card("OBJECT", "M 42")])) };
       });
       const want = { fits: "ok", lang: "ok", text: "ok", ini: "ok", dexp: "ok", zweiter: "ok 4000x3000", dritter: "ok", pc90: "ok 0,-0.0005,-0.0005,0", proj: "fehler proj STG", ohne: "fehler nosol", png: "fehler notfits", demo: "ok" };
       check(channel, "Plate-Solve-Leser: langer Kopf, ASTAP-Textdatei, komprimiertes FITS, D-Exponent, klare Fehlerarten",
@@ -692,6 +692,89 @@ async function testChannel(browser, base, channel) {
       check(channel, "Plate-Solve laden ueber den Knopf: ASTAP-Textdatei wird gelesen, ohne Loesung kommt eine klare Meldung",
         ui1.name === "bild.wcs" && Math.abs(ui1.ra - 83.82) < 1e-9 && ui1.status === ui1.want && !ui2.wcs && ui2.status === ui2.want,
         JSON.stringify({ geladen: ui1.name, status: ui1.status.slice(0, 50), ohne: ui2.status.slice(0, 70) }));
+    }
+    // Plate-Solving in der App
+    {
+      // --- Rechenkern ohne Netz: kuenstlicher Himmel, bekannte Lage, Katalog aus dem Speicher
+      const ps = await page.evaluate(async () => {
+        const rng = (seed) => { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
+        const sky = (seed, n, ra0, dec0, radius) => { const r = rng(seed), out = [];
+          while (out.length < n) { const x = (r() * 2 - 1) * radius, y = (r() * 2 - 1) * radius; if (x * x + y * y <= radius * radius) out.push(psUnproject(x, y, ra0, dec0)); }
+          return out; };                                  // Reihenfolge = Helligkeit
+        const shoot = (stars, c, fieldH, rotDeg, mirror, aspect, seed) => { const r = rng(seed), co = Math.cos(rotDeg * Math.PI / 180), si = Math.sin(rotDeg * Math.PI / 180), pts = [];
+          stars.forEach((st, k) => { const t = psProject(st.ra, st.dec, c.ra, c.dec); if (!t) return;
+            let x = (co * t[0] - si * t[1]) / fieldH, y = (si * t[0] + co * t[1]) / fieldH; if (!mirror) x = -x;
+            if (Math.abs(x) > aspect / 2 || Math.abs(y) > 0.5 || r() < 0.15) return;
+            pts.push({ p: [x + (r() - 0.5) * 4e-4, y + (r() - 0.5) * 4e-4], m: k + (r() - 0.5) * 60 }); });
+          const real = pts.length;
+          for (let i = 0; i < real * 0.1; i++) pts.push({ p: [(r() - 0.5) * aspect, r() - 0.5], m: r() * stars.length });
+          return pts.sort((a, b) => a.m - b.m).map((q) => q.p); };
+        const run = async (c, fieldH, rot, mirror, aspect, hintOff, seed, hintField) => {
+          const all = sky(seed, 9000, c.ra, c.dec, Math.max(3, fieldH * 2.2)), img = shoot(all, c, fieldH, rot, mirror, aspect, seed + 1);
+          const hp = psUnproject(hintOff * fieldH, -hintOff * fieldH * 0.5, c.ra, c.dec);
+          let asked = 0;
+          const fetchStars = async (ra, dec, radius) => { asked++; return all.filter((s) => { const t = psProject(s.ra, s.dec, ra, dec); return t && Math.hypot(t[0], t[1]) <= radius; }).slice(0, 1500); };
+          const W = Math.round(3000 * aspect), H = 3000;
+          const wcs = await psSolve({ stars: img, aspect, width: W, height: H, hint: { ra: hp.ra, dec: hp.dec, fieldH: hintField }, fetchStars });
+          if (!wcs) return { solved: false, asked, stars: img.length };
+          const mid = wcsPix2Sky(wcs, W / 2, H / 2);
+          const errPx = Math.hypot((mid.ra - c.ra) * Math.cos(c.dec * Math.PI / 180), mid.dec - c.dec) / (fieldH / H);
+          return { solved: true, asked, stars: img.length, errPx: +errPx.toFixed(2), scaleErr: +((wcs.solver.fieldH / fieldH - 1) * 100).toFixed(3), mirrored: wcs.solver.mirrored, matched: wcs.solver.matched };
+        };
+        const a = await run({ ra: 100, dec: 20 }, 1.5, 33, false, 1.5, 0.2, 11);              // Massstab unbekannt
+        const b = await run({ ra: 359.8, dec: 62 }, 0.4, 210, true, 0.67, 0.15, 23);          // gespiegelt, Hochformat, ueber RA = 0
+        const c = await run({ ra: 250, dec: -45 }, 9, 100, false, 1.5, 0.1, 37, 8);           // weites Feld mit Massstab aus dem Kopf
+        // Gegenprobe: Zufallspunkte statt Sternen duerfen nie als geloest gelten
+        const r = rng(5), junk = Array.from({ length: 400 }, () => [(r() - 0.5) * 1.5, r() - 0.5]);
+        const cat = sky(77, 4000, 10, 10, 4);
+        const fake = await psSolve({ stars: junk, aspect: 1.5, width: 4500, height: 3000, hint: { ra: 10, dec: 10 },
+          fetchStars: async (ra, dec, radius) => cat.filter((s) => { const t = psProject(s.ra, s.dec, ra, dec); return t && Math.hypot(t[0], t[1]) <= radius; }).slice(0, 1500) });
+        // Eingaben
+        const show = (t) => { const co = psParseCoords(t); if (co) return co.ra.toFixed(3) + " " + co.dec.toFixed(3); const n = psCatalogName(t); return n ? (n.ra !== undefined ? "fest" : n.table + " " + decodeURIComponent(n.where)) : "frei"; };
+        const names = ["83.82 -5.39", "05 35 17 -05 23 28", "5h35m17s -5d23m28s", "M42", "Messier 31", "M 45", "NGC 7000", "ic1396", "Sh2-155", "Pferdekopfnebel", "North America Nebula", "Barnard 33", "400 10"].map(show).join(" | ");
+        const hint = psHintFromHeader({ OBJCTRA: "05 35 17", OBJCTDEC: "-05 23 28", FOCALLEN: "530", XPIXSZ: "3.76", NAXIS2: "4000" });
+        const hint2 = psHintFromHeader({ RA: "83.82", DEC: "-5.39" }), hint3 = psHintFromHeader({ OBJECT: "M 42" });
+        return { a, b, c, fake: fake === null, names, hint: hint && [hint.ra.toFixed(3), hint.dec.toFixed(3), hint.fieldH.toFixed(3)].join(" "), hint2: hint2 && hint2.fieldH === undefined && hint2.ra === 83.82, hint3 };
+      });
+      const good = (x, mir) => x.solved && x.errPx < 3 && Math.abs(x.scaleErr) < 0.5 && x.mirrored === mir && x.matched >= 15;
+      check(channel, "Plate-Solving: kuenstliche Felder werden geloest (unbekannter Massstab, gespiegelt, Hochformat, weites Feld), Zufallspunkte nie",
+        good(ps.a, false) && good(ps.b, true) && good(ps.c, false) && ps.c.asked === 1 && ps.fake, JSON.stringify({ a: ps.a, b: ps.b, c: ps.c, zufallAbgelehnt: ps.fake }));
+      check(channel, "Plate-Solving: Eingaben (Koordinaten, Katalognummern, Eigennamen) und Hinweis aus dem FITS-Kopf",
+        ps.names === "83.820 -5.390 | 83.821 -5.391 | 83.821 -5.391 | VII/118/ngc2000 Name= 1976 | VII/118/ngc2000 Name=  224 | fest | VII/118/ngc2000 Name= 7000 | VII/118/ngc2000 Name=I1396 | VII/20/catalog Sh2=155 | VII/118/ngc2000 Name=I 434 | VII/118/ngc2000 Name= 7000 | frei | frei" &&
+        ps.hint === "83.821 -5.391 1.626" && ps.hint2 === true && ps.hint3 === null, JSON.stringify({ namen: ps.names, kopf: ps.hint, nurOrt: ps.hint2, ohneOrt: ps.hint3 }));
+      // --- FITS ohne Loesung, aber mit Teleskop-Position: der Ort wird zum Hinweis, die Meldung zeigt auf den Knopf
+      await page.evaluate(() => { state.wcs = null; state.solveHint = null; psHintUi(); $("psName").value = ""; });
+      const empty = await page.evaluate(async () => { await solveImage(); return { status: $("gaiaStatus").textContent, want: t("psNeedName") }; });
+      const fitsCard = (k, v) => (k.padEnd(8) + "= " + String(v).padStart(20)).padEnd(80);
+      let unsolved = ["SIMPLE  =                    T".padEnd(80), fitsCard("BITPIX", -32), fitsCard("NAXIS", 2), fitsCard("NAXIS1", 4000), fitsCard("NAXIS2", 3000),
+        fitsCard("RA", 83.82), fitsCard("DEC", -5.39), fitsCard("FOCALLEN", 530), "END".padEnd(80)].join("");
+      while (unsolved.length % 2880) unsolved += " ";
+      await page.setInputFiles("#fileWcs", { name: "licht.fit", mimeType: "application/octet-stream", buffer: Buffer.from(unsolved, "latin1") });
+      await page.waitForFunction(() => !!state.solveHint, null, { timeout: 20000 }).catch(() => null);
+      const hf = await page.evaluate(() => ({ hint: state.solveHint && [state.solveHint.ra, state.solveHint.dec, state.solveHint.from].join(" "), status: $("gaiaStatus").textContent, want: t("gaiaWcsNoSolHint"),
+        ph: $("psName").placeholder, wantPh: t("psHintPh", "licht.fit") }));
+      check(channel, "Plate-Solving: ohne Eingabe kommt die Bitte um das Objekt, ein FITS mit Teleskop-Position wird zum Hinweis",
+        empty.status === empty.want && hf.hint === "83.82 -5.39 licht.fit" && hf.status === hf.want && hf.ph === hf.wantPh, JSON.stringify({ leer: empty.status.slice(0, 40), hinweis: hf.hint, meldung: hf.status.slice(0, 60), feld: hf.ph }));
+      // --- echtes Bild, echter Katalogserver: das Demo-Bild ueber den Knopf loesen und mit der bekannten Loesung vergleichen
+      if (NETWORK) {
+        const real = await page.evaluate(async () => {
+          const truth = await readWcsFile(new File([await (await fetch("demo/orion.wcs")).arrayBuffer()], "orion.wcs"));
+          state.solveHint = null; psHintUi();
+          $("psName").value = "M 42";
+          const t0 = performance.now();
+          await solveImage();
+          const key = gaiaTransient && gaiaTransient.key, w = state.wcs;
+          if (key !== "psSolved" || !w || !w.solver) return { key, s: Math.round((performance.now() - t0) / 1000) };
+          const a = wcsPix2Sky(w, w.naxis1 / 2, w.naxis2 / 2), b = wcsPix2Sky(truth, truth.naxis1 / 2, truth.naxis2 / 2);
+          const sep = Math.hypot((a.ra - b.ra) * Math.cos(b.dec * Math.PI / 180), a.dec - b.dec) * 3600;
+          const fieldW = Math.sqrt(Math.abs(truth.cd[0] * truth.cd[3] - truth.cd[1] * truth.cd[2])) * truth.naxis1;
+          return { key, s: Math.round((performance.now() - t0) / 1000), sep: +sep.toFixed(1), scaleErr: +((w.solver.fieldW / fieldW - 1) * 100).toFixed(3), matched: w.solver.matched, name: w._name, status: $("gaiaStatus").textContent.slice(0, 80) };
+        });
+        const down = real.key === "psDown" || real.key === "psNameDown";
+        check(channel, "Plate-Solving: Demo-Bild mit \"M 42\" geloest wie astrometry.net (echter Katalogserver)",
+          down || (real.key === "psSolved" && real.sep < 30 && Math.abs(real.scaleErr) < 0.3 && real.matched >= 40 && real.name === "AstroFly: M 42"),
+          down ? "Katalogserver antworten nicht (uebersprungen)" : JSON.stringify(real));
+      }
     }
     check(channel, "Keine JS-Fehler insgesamt", errors.length === 0, errors.slice(0, 2).join(" | "));
   } catch (e) {

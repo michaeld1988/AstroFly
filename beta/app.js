@@ -2094,7 +2094,8 @@ function decodeFits(buf, fileName) {
   c.getContext("2d").putImageData(new ImageData(rgba, w, hgt), 0, 0);
   let wcs = null;
   try { wcs = parseWcsHeader(bytes.subarray(0, dataStart)); } catch { /* keine Lösung im Header */ }
-  return { canvas: c, width: w, height: hgt, name: fileName, wcs };
+  // ohne Lösung: wohin das Teleskop zeigte, als Hinweis für das eigene Plate-Solving
+  return { canvas: c, width: w, height: hgt, name: fileName, wcs, hint: wcs ? null : psHintFromHeader(h) };
 }
 
 async function decodeFile(file) {
@@ -3861,12 +3862,12 @@ async function readWcsFile(file) {
   if (wcsIsTextHeader(first)) {
     const h = parseHeaderCards(new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer())).h;
     if (!Object.keys(h).length) throw wcsError("notfits");
-    return wcsFromHeader(h);
+    try { return wcsFromHeader(h); } catch (e) { throw Object.assign(e, { hint: e.kind === "nosol" ? psHintFromHeader(h) : null }); }
   }
   if (new TextDecoder("ascii").decode(first.subarray(0, 9)) !== "SIMPLE  =") throw wcsError("notfits");
   const CHUNK = 2880 * 20, MAX_HEADER = 2880 * 1500;
   const int = (v) => { const n = parseInt(v, 10); return isFinite(n) ? n : 0; };
-  let off = 0, proj = null;
+  let off = 0, proj = null, hint = null;
   for (let hdu = 0; hdu < 12 && off < file.size; hdu++) {
     const h = {};
     let pos = off, end = -1;
@@ -3878,6 +3879,8 @@ async function readWcsFile(file) {
       return wcsFromHeader(h);
     } catch (e) {
       if (e.kind === "proj") proj = proj || e;
+      // keine Lösung, aber vielleicht die Teleskop-Position: Hinweis für das eigene Plate-Solving
+      else hint = hint || psHintFromHeader(h);
     }
     if (end < 0) break;
     // Datenlänge dieses Abschnitts überspringen (FITS-Standard, Blöcke zu 2880 Byte)
@@ -3887,7 +3890,7 @@ async function readWcsFile(file) {
     const dataBytes = (Math.abs(int(h.BITPIX)) / 8) * (int(h.GCOUNT) || 1) * (int(h.PCOUNT) + n);
     off = Math.ceil(end / 2880) * 2880 + Math.ceil(dataBytes / 2880) * 2880;
   }
-  throw proj || wcsError("nosol");
+  throw proj || Object.assign(wcsError("nosol"), { hint });
 }
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -9848,7 +9851,8 @@ $("fileWcs").addEventListener("change", async () => {
   } catch (e) {
     state.wcs = null;
     // dem Nutzer sagen, WAS fehlt: keine Lösung, andere Projektion oder falscher Dateityp
-    gaiaTransient = e && e.kind === "nosol" ? { key: "gaiaWcsNoSol", args: [] }
+    if (e && e.kind === "nosol" && e.hint) { state.solveHint = { ...e.hint, from: file.name }; psHintUi(); }
+    gaiaTransient = e && e.kind === "nosol" ? { key: e.hint ? "gaiaWcsNoSolHint" : "gaiaWcsNoSol", args: [] }
       : e && e.kind === "proj" ? { key: "gaiaWcsProj", args: [e.detail || "?"] }
       : e && e.kind === "notfits" ? { key: "gaiaWcsNotFits", args: [] }
       : { key: "gaiaWcsErr", args: [] };
@@ -9856,6 +9860,68 @@ $("fileWcs").addEventListener("change", async () => {
   updateGaiaStatus();
   $("fileWcs").value = "";
 });
+
+// ------------------------------------------------- Plate-Solving in der App
+// Löst das geladene Bild selbst (platesolve.js): Ort aus der Eingabe (Name
+// oder Koordinaten) oder aus dem FITS-Kopf, Sterne aus dem Sternpuffer. Das
+// Ergebnis ist eine WCS wie aus einer geladenen Datei.
+state.solveHint = null;   // { ra, dec, fieldH?, from } aus einem FITS-Kopf ohne Lösung
+
+/** Platzhalter des Eingabefelds: sagt, wenn schon ein Ort aus einer Datei vorliegt. */
+function psHintUi() {
+  const inp = $("psName");
+  if (inp) inp.placeholder = state.solveHint ? t("psHintPh", state.solveHint.from) : t("psNamePh");
+}
+
+async function solveImage() {
+  const say = (key, ...args) => { gaiaTransient = { key, args }; updateGaiaStatus(); };
+  if (!state.stars || !(state.maskStarCount >= 8)) { say("psNeedStars"); return; }
+  const text = $("psName").value.trim();
+  if (!text && !state.solveHint) { say("psNeedName"); return; }
+  const btn = $("btnSolve");
+  btn.disabled = true;
+  let label = text;
+  try {
+    let hint;
+    if (text) {
+      say("psLookup", text);
+      const pos = await psResolve(text);
+      // der Maßstab aus einem FITS-Kopf gilt auch dann, wenn der Ort getippt wurde
+      hint = { ra: pos.ra, dec: pos.dec, fieldH: state.solveHint ? state.solveHint.fieldH : undefined };
+      label = pos.label || text;
+    } else {
+      hint = state.solveHint;
+      label = state.solveHint.from;
+    }
+    const f = state.maskStarFloats, n = Math.min(state.maskStarCount, 1500), stars = new Array(n);
+    for (let i = 0; i < n; i++) stars[i] = [f[i * 7], f[i * 7 + 1]];
+    const mirrored = (flag) => !!flag && !state.flipOnlyStarless;
+    const wcs = await psSolve({
+      stars, aspect: state.stars.width / state.stars.height, width: state.stars.width, height: state.stars.height,
+      hint, fetchStars: psFetchStars, flipH: mirrored(state.flipH), flipV: mirrored(state.flipV),
+      onStage: (fieldH) => say("psSolving", fieldH),
+    });
+    if (!wcs) { say("psNoMatch", label); return; }
+    wcs._name = "AstroFly: " + label;
+    state.wcs = wcs;
+    state.wcsFlip = undefined; state.wcsFit = null;
+    state.gaiaCatalog = null;
+    state.gaiaDepth = null; state.gaiaInfo = null; state.gaiaColorRGB = null; state.gaiaPM = null;
+    reprojectLabels();
+    uploadStars();
+    say("psSolved", wcs.solver.fieldW, wcs.solver.fieldH, wcs.solver.arcsecPerPx, wcs.solver.matched);
+  } catch (e) {
+    console.error(e);
+    if (e && e.kind === "noname") say("psNoName", text);
+    else if (e && e.kind === "namedown") say("psNameDown", text);
+    else say("psDown");
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("btnSolve").addEventListener("click", solveImage);
+$("psName").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); solveImage(); } });
+I18N.onChange.push(psHintUi);
 
 $("btnGaia").addEventListener("click", async () => {
   if (!state.wcs || !state.maskStarCount) return;
@@ -10224,8 +10290,11 @@ async function loadCombined(file) {
     await new Promise((r) => setTimeout(r));
     const fStarless = await canvasToFile(res.starless.canvas, res.starless.name);
     const fStars = await canvasToFile(res.stars_.canvas, res.stars_.name);
+    // Lösung oder Teleskop-Position aus dem FITS-Kopf des Ausgangsbilds mitnehmen
+    if (img.wcs) res.starless.wcs = img.wcs;
     await loadFile("starless", fStarless, res.starless);
     await loadFile("stars", fStars, res.stars_);
+    if (img.hint) { state.solveHint = { ...img.hint, from: file.name }; psHintUi(); }
     $("nameCombined").removeAttribute("data-i18n");
     $("nameCombined").textContent = `${file.name} (${img.width}×${img.height})`;
     $("dropCombined").classList.add("loaded");
@@ -10295,6 +10364,10 @@ async function loadFile(which, file, preDecoded) {
       $("dropStars").classList.add("loaded");
       processStarMask();
     }
+    // Ort (und Maßstab) aus dem FITS-Kopf merken; ein neues Bild ohne Kopf macht ihn ungültig
+    if (img.hint) state.solveHint = { ...img.hint, from: file.name };
+    else if (which === "starless") state.solveHint = null;
+    psHintUi();
     // Plate-Solve-Lösung aus dem FITS-Header direkt übernehmen - der
     // separate WCS-Upload im Wissenschafts-Tab entfällt dann
     if (img.wcs) {

@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>AstroFly Alpha – 3D flight through astrophotos</title>
-<link rel="stylesheet" href="style.css?v=2026-12-27-a18">
+<link rel="stylesheet" href="style.css?v=2026-12-27-a19">
 </head>
 <body>
 
@@ -1200,6 +1200,15 @@
       </div>
       <button id="btnWcs" class="secondary" data-i18n="gaiaWcsBtn">Load plate-solved FITS / WCS file</button>
       <input type="file" id="fileWcs" accept=".fits,.fit,.fts,.fz,.wcs,.ini,.txt" hidden>
+      <p class="tip" id="psTip" data-i18n="psTip">No solved file? Enter the object in your image (M 42,
+      NGC 7000, IC 1396, Sh2-155, Horsehead …) or its coordinates. AstroFly compares the brightest
+      stars with a star catalog and works out position, scale and rotation. Only coordinates are
+      sent to the catalog server, never your image.</p>
+      <label class="namerow">
+        <span data-i18n="psNameLbl">Object</span>
+        <input type="text" id="psName" spellcheck="false" autocomplete="off" data-i18n-ph="psNamePh" placeholder="M 42, NGC 7000 … or coordinates">
+      </label>
+      <button id="btnSolve" class="secondary" data-i18n="psBtn">Solve image in AstroFly</button>
       <button id="btnGaia" class="secondary" disabled data-i18n="gaiaMatchBtn">Match stars with Gaia (internet)</button>
       <p class="tip" id="gaiaStatus" aria-live="polite"></p>
       <label class="check">
@@ -1471,8 +1480,9 @@
 <script src="vendor/mp4-muxer.js"></script>
 <script src="vendor/webm-muxer.js"></script>
 <script src="vendor/UTIF.js"></script>
-<script src="i18n.js?v=2026-12-27-a18"></script>
-<script src="objectinfo.js?v=2026-12-27-a18"></script>
-<script src="app.js?v=2026-12-27-a18"></script>
+<script src="i18n.js?v=2026-12-27-a19"></script>
+<script src="objectinfo.js?v=2026-12-27-a19"></script>
+<script src="platesolve.js?v=2026-12-27-a19"></script>
+<script src="app.js?v=2026-12-27-a19"></script>
 </body>
 </html>

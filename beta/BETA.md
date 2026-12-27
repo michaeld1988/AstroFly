@@ -7,15 +7,25 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
-## Stand b5 (27.12.2026): Umzugspaket und Plate-Solve-Leser, zugleich live
+## Stand b6 (27.12.2026): alles aus Alpha a19, zugleich live
 
-Alpha a18 komplett uebernommen und am selben Tag live gestellt (v2026-12-27-1),
-von Michael freigegeben: die Sicherungsdatei `.astrofly` fuer Projekte und
-eigene Presets (Projekte-Tab), der Umzugshinweis an der alten Adresse als
-Vorbereitung fuer den Umzug auf `astrofly.michaeldoehler.com` und der neue
-Plate-Solve-Leser. Einzelheiten in `alpha/ALPHA.md` (Stand a17 und a18).
-Beta und Live sind in `app.js`, `objectinfo.js`, `style.css` und `i18n.js`
-byteidentisch.
+Alpha a19 komplett uebernommen und am selben Tag live gestellt (v2026-12-27-1),
+von Michael freigegeben: das Umzugspaket (Sicherungsdatei `.astrofly` und
+Umzugshinweis als Vorbereitung fuer `astrofly.michaeldoehler.com`), der neue
+Plate-Solve-Leser und das Plate-Solving in der App. Einzelheiten in
+`alpha/ALPHA.md` (Stand a17 bis a19). Beta und Live sind in `app.js`,
+`objectinfo.js`, `platesolve.js`, `style.css` und `i18n.js` byteidentisch.
+
+## Stand b5 (27.12.2026): Plate-Solving in der App
+
+Nur das Plate-Solving aus Alpha a19, von Michael fuer die Beta freigegeben;
+das Umzugspaket (a17) ist weiterhin nicht enthalten. Im Daten-Tab loest
+"Bild in AstroFly loesen" das geladene Bild selbst: Ort aus der Eingabe
+(Koordinaten, M/NGC/IC/Sharpless, gaengige Eigennamen) oder aus dem FITS-Kopf.
+Anlass war ein Beta-Nutzer mit PixInsight 1.9.6, dessen FITS keine Loesung
+enthaelt. Uebertragen als Patch der Alpha-Aenderung (`app.js`, `i18n.js`)
+plus `platesolve.js`, Oberflaeche und Service Worker; Einzelheiten in
+`alpha/ALPHA.md` (Stand a19). Live hat es noch nicht.
 
 ## Stand b4 (27.12.2026): Plate-Solve-Leser
 
