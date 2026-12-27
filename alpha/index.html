@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>AstroFly Alpha – 3D flight through astrophotos</title>
-<link rel="stylesheet" href="style.css?v=2026-12-27-a19">
+<link rel="stylesheet" href="style.css?v=2026-12-27-a20">
 </head>
 <body>
 
@@ -173,19 +173,19 @@
       <h2><span data-i18n="sec1">Load images</span> <span class="hint">(TIFF, FITS, PNG, JPG)</span></h2>
       <div class="filerow">
         <label class="filebtn" id="dropStarless">
-          <input type="file" id="fileStarless" accept=".tif,.tiff,.fits,.fit,.fts,.png,.jpg,.jpeg,image/tiff,image/png,image/jpeg">
+          <input type="file" id="fileStarless" accept=".tif,.tiff,.fits,.fit,.fts,.xisf,.png,.jpg,.jpeg,image/tiff,image/png,image/jpeg">
           <span class="filelabel" data-i18n="starlessLabel">Starless image</span>
           <span class="filename" id="nameStarless" data-i18n="noFile">– no file –</span>
         </label>
         <label class="filebtn" id="dropStars">
-          <input type="file" id="fileStars" accept=".tif,.tiff,.fits,.fit,.fts,.png,.jpg,.jpeg,image/tiff,image/png,image/jpeg">
+          <input type="file" id="fileStars" accept=".tif,.tiff,.fits,.fit,.fts,.xisf,.png,.jpg,.jpeg,image/tiff,image/png,image/jpeg">
           <span class="filelabel" data-i18n="starmaskLabel">Star mask</span>
           <span class="filename" id="nameStars" data-i18n="noFile">– no file –</span>
         </label>
       </div>
       <div class="filerow">
         <label class="filebtn" id="dropCombined">
-          <input type="file" id="fileCombined" accept=".tif,.tiff,.fits,.fit,.fts,.png,.jpg,.jpeg,image/tiff,image/png,image/jpeg">
+          <input type="file" id="fileCombined" accept=".tif,.tiff,.fits,.fit,.fts,.xisf,.png,.jpg,.jpeg,image/tiff,image/png,image/jpeg">
           <span class="filelabel" data-i18n="combinedLabel">One image with stars (auto-separate)</span>
           <span class="filename" id="nameCombined" data-i18n="noFile">– no file –</span>
         </label>
@@ -1199,7 +1199,7 @@
         <p class="tip" data-i18n-html="gaiaHelpText">…</p>
       </div>
       <button id="btnWcs" class="secondary" data-i18n="gaiaWcsBtn">Load plate-solved FITS / WCS file</button>
-      <input type="file" id="fileWcs" accept=".fits,.fit,.fts,.fz,.wcs,.ini,.txt" hidden>
+      <input type="file" id="fileWcs" accept=".fits,.fit,.fts,.fz,.xisf,.wcs,.ini,.txt" hidden>
       <p class="tip" id="psTip" data-i18n="psTip">No solved file? Enter the object in your image (M 42,
       NGC 7000, IC 1396, Sh2-155, Horsehead …) or its coordinates. AstroFly compares the brightest
       stars with a star catalog and works out position, scale and rotation. Only coordinates are
@@ -1477,12 +1477,13 @@
 </div>
 
 <script src="vendor/pako.min.js"></script>
+<script src="vendor/fzstd.js"></script>
 <script src="vendor/mp4-muxer.js"></script>
 <script src="vendor/webm-muxer.js"></script>
 <script src="vendor/UTIF.js"></script>
-<script src="i18n.js?v=2026-12-27-a19"></script>
-<script src="objectinfo.js?v=2026-12-27-a19"></script>
-<script src="platesolve.js?v=2026-12-27-a19"></script>
-<script src="app.js?v=2026-12-27-a19"></script>
+<script src="i18n.js?v=2026-12-27-a20"></script>
+<script src="objectinfo.js?v=2026-12-27-a20"></script>
+<script src="platesolve.js?v=2026-12-27-a20"></script>
+<script src="app.js?v=2026-12-27-a20"></script>
 </body>
 </html>

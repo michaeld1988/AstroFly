@@ -285,6 +285,12 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   Lehre: PixInsight schreibt seit 1.8.9-2 keine WCS mehr in FITS, nur noch die
   Bildmitte und Brennweite. Verfahren, Messwerte und offene Punkte (ROWORDER,
   XISF) in `alpha/ALPHA.md` (Stand a19)
+- **XISF (Alpha a20, noch nicht in Beta/Live):** `decodeXisf` in `app.js` liest
+  PixInsights Format direkt (alle Standard-Kompressionen, `vendor/fzstd.js` für
+  Zstandard, eigener LZ4-Entpacker). Prüfdateien in `tests/fixtures/xisf/`,
+  erzeugt mit dem Python-Paket `xisf` als unabhängiger Referenz. PixInsights
+  gespeicherte Lösung wird bewusst noch nicht gelesen (keine echte Datei zum
+  Prüfen). Einzelheiten in `alpha/ALPHA.md` (Stand a20)
 - Katalogserver im Browser (Stand Oktober 2026): ESA-Gaia-TAP sendet keinen
   CORS-Header, TAPVizieR sendet ihn doppelt (`*, *`) – beides blockt der
   Browser. Funktionieren: VizieR-ASU (`vizier.cds.unistra.fr/viz-bin/asu-tsv`),
