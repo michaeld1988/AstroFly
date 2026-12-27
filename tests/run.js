@@ -691,8 +691,8 @@ async function testChannel(browser, base, channel) {
         ui1.name === "bild.wcs" && Math.abs(ui1.ra - 83.82) < 1e-9 && ui1.status === ui1.want && !ui2.wcs && ui2.status === ui2.want,
         JSON.stringify({ geladen: ui1.name, status: ui1.status.slice(0, 50), ohne: ui2.status.slice(0, 70) }));
     }
-    // Plate-Solving in der App (vorerst nur Alpha)
-    if (channel === "alpha") {
+    // Plate-Solving in der App (Alpha und Beta; Root bekommt es mit dem naechsten Live-Paket)
+    if (channel !== "root") {
       // --- Rechenkern ohne Netz: kuenstlicher Himmel, bekannte Lage, Katalog aus dem Speicher
       const ps = await page.evaluate(async () => {
         const rng = (seed) => { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
