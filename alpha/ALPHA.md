@@ -11,6 +11,48 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a23 (27.12.2026): Koordinaten eintragen, automatisch platesolven
+
+Wunsch von Michael: Stehen Koordinaten in der Datei, sollen sie von selbst im
+Feld stehen, und ein Haken beim Laden soll das Bild ohne Zutun loesen.
+
+- **Objektfeld:** Bringt eine Datei RA/Dec im Kopf mit (FITS, XISF, auch ueber
+  "Plate-Solve laden"), traegt `psAutoFill` sie ein, zum Beispiel
+  "05h 35m 26.4s −04° 46′ 35″" (`psFormatCoords`, wird von `psParseCoords`
+  wieder gelesen). Steht kein Ort da, aber ein Objektname (`OBJECT`, in XISF
+  auch `Observation:Object:Name`), kommt der ins Feld; Platzhalter der
+  Aufnahmeprogramme ("Light", "Snapshot" ...) gelten nicht. Eine Datei mit Ort
+  ueberschreibt das Feld, sonst weicht nur ein frueherer automatischer Eintrag.
+  Steht der Eintrag unveraendert da, rechnet der Loeser mit dem genauen Wert
+  aus der Datei.
+- **Haken "Bild nach dem Laden automatisch platesolven"** im Abschnitt "Bilder
+  laden" (`ctlAutoSolve`, Standard aus, je Browser gemerkt unter
+  `astrofly-autosolve`). Darunter erscheinen das Objektfeld (Spiegel von
+  `psName`), der Loesen-Knopf und eine Statuszeile. `autoSolve()` laeuft nach
+  jedem Laden durch den Nutzer (Dateiknoepfe, Ablegen), nicht bei Projekten
+  und nicht beim Beispielbild.
+- **Reihenfolge:** Ort aus dem Kopf, sonst der Eintrag im Feld. Fehlt beides:
+  "In der Datei stehen keine Koordinaten. Gib das Objekt ein ...", das Feld
+  bekommt den Fokus. Fehlt die Sternmaske: Hinweis, dass danach geloest wird.
+  Weniger als 8 Sterne: Fehlermeldung. RA/Dec genuegen; Brennweite und
+  Pixelgroesse sparen nur Versuche.
+- **Wann eine Loesung bleibt** (`wcsIsCurrent`, `state.wcsFrom`,
+  `state.slotSeq`): eine von Hand geladene, eine aus Projekt oder Demo immer;
+  eine aus einem Dateikopf, solange diese Datei geladen ist; eine selbst
+  geloeste, solange die Sternmaske dieselbe ist. Sonst wird neu geloest.
+  Wird waehrend des Loesens ein Bild geladen, verfaellt das Ergebnis und es
+  geht fuer den neuen Stand von vorn.
+- Haken und Spiegel-Feld stehen nicht in Projekten, im Rueckgaengig-Verlauf
+  oder in der Aenderungsmarke der Ueberschrift.
+- Nebenbei: Die Ueberschrift "Bilder laden" bleibt einzeilig, wenn rechts die
+  Aenderungsmarke steht (der Zusatz in Klammern wird gekuerzt). Seit "XISF"
+  in der Klammer steht, brach sie auf dem Handy in zwei Zeilen um.
+
+Geprueft im Browser: JPG-Paar ohne Kopfdaten (Frage nach dem Objekt, "M 42",
+geloest mit 226 Sternen), das FITS eines Nutzers mit RA/DEC im Kopf als ein
+Bild mit Sternen (Koordinaten eingetragen, ohne Zutun geloest, 94 Sterne),
+Datei mit eigener Loesung, Sternmaske ohne Sterne, neu geladene Maske.
+
 ## Stand a22 (27.12.2026): Fertig-Meldung nennt die gewaehlte Bildrate
 
 Kleiner Fehler, in allen drei Kanaelen zugleich behoben (live v2026-12-27-1,
