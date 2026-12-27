@@ -76,6 +76,9 @@ Switch to **Pro mode** anytime for every individual control.
   AstroFly works out position, scale and rotation from the stars. FITS files
   that carry the telescope position need no input at all. Only coordinates go
   to the catalog server, never your image
+- **XISF files from PixInsight:** load them directly as starless image, star
+  mask or single image, in all standard compressions. The image position in
+  the file is enough for AstroFly to plate-solve the image itself
 
 ## 🆕 New in October 2026
 
@@ -125,8 +128,8 @@ of text you can copy, share and paste back in.
 ## Usage
 
 1. **Load images** – select a starless image and a star mask as TIFF, FITS,
-   PNG or JPG, or drag & drop them (16-bit TIFF and 8/16/32-bit integer or
-   float FITS are supported, mono or RGB). **Bonus:** if a loaded FITS
+   XISF, PNG or JPG, or drag & drop them (16-bit TIFF and 8/16/32-bit integer
+   or float FITS and XISF are supported, mono or RGB). **Bonus:** if a loaded FITS
    contains a plate-solve solution in its header (e.g. solved in Siril,
    PixInsight or ASTAP before export), AstroFly picks it up automatically –
    the Gaia matching and object detection in the Science tab are then ready

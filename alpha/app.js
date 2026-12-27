@@ -2098,10 +2098,207 @@ function decodeFits(buf, fileName) {
   return { canvas: c, width: w, height: hgt, name: fileName, wcs, hint: wcs ? null : psHintFromHeader(h) };
 }
 
+// ---------------------------------------------------------------- XISF (PixInsight)
+// XISF 1.0, monolithische Datei: Kennung "XISF0100", Länge des XML-Kopfs
+// (uint32, little endian), 4 Byte reserviert, XML-Kopf, danach die Datenblöcke.
+// Das Bild steht als <Image geometry="Breite:Höhe:Kanäle" sampleFormat=…
+// location="attachment:Position:Länge">, wahlweise komprimiert (zlib, lz4,
+// lz4hc, zstd; "+sh" = Byte-Shuffling) und in Teilblöcken (subblocks). Die
+// Zeilen laufen von oben nach unten. FITS-Schlüsselwörter liegen als
+// <FITSKeyword name= value=> im Bild-Element.
+
+/** LZ4-Blockformat (ohne Rahmen) entpacken; size = erwartete Länge. */
+function lz4Block(src, size) {
+  const dst = new Uint8Array(size), n = src.length;
+  let s = 0, d = 0;
+  while (s < n) {
+    const token = src[s++];
+    let lit = token >> 4;
+    if (lit === 15) { let b; do { b = src[s++]; lit += b; } while (b === 255); }
+    if (s + lit > n || d + lit > size) throw new Error("LZ4");
+    dst.set(src.subarray(s, s + lit), d);
+    s += lit; d += lit;
+    if (s >= n) break;                       // die letzte Folge besteht nur aus Literalen
+    const off = src[s] | (src[s + 1] << 8);
+    s += 2;
+    let len = (token & 15) + 4;
+    if ((token & 15) === 15) { let b; do { b = src[s++]; len += b; } while (b === 255); }
+    const from = d - off;
+    if (off === 0 || from < 0 || d + len > size) throw new Error("LZ4");
+    if (off >= len) dst.copyWithin(d, from, from + len);
+    else for (let i = 0; i < len; i++) dst[d + i] = dst[from + i];   // überlappend: byteweise
+    d += len;
+  }
+  if (d !== size) throw new Error("LZ4");
+  return dst;
+}
+
+/** Byte-Shuffling umkehren: [alle 1. Bytes][alle 2. Bytes]… -> Werte hintereinander. */
+function xisfUnshuffle(data, item) {
+  const n = Math.floor(data.length / item), out = new Uint8Array(data.length);
+  for (let j = 0; j < item; j++) {
+    const off = j * n;
+    for (let i = 0; i < n; i++) out[i * item + j] = data[off + i];
+  }
+  out.set(data.subarray(n * item), n * item);   // ein Rest bleibt unverändert
+  return out;
+}
+
+/** Datenblock entpacken: attr = compression-Attribut, sub = subblocks-Attribut (oder null). */
+function xisfDecompress(data, attr, sub) {
+  const part = String(attr).split(":");
+  const sh = part[0].endsWith("+sh"), codec = sh ? part[0].slice(0, -3) : part[0];
+  const usize = parseInt(part[1], 10), item = sh ? parseInt(part[2], 10) : 0;
+  if (!["zlib", "lz4", "lz4hc", "zstd"].includes(codec) || !(usize >= 0) || (sh && !(item > 0))) throw new Error(t("xisfCodec", part[0]));
+  const one = (src, u) => (codec === "zlib" ? pako.inflate(src) : codec === "zstd" ? fzstd.decompress(src) : lz4Block(src, u));
+  const blocks = sub ? String(sub).split(":").map((p) => p.split(",").map((x) => parseInt(x, 10))) : [[data.length, usize]];
+  const out = new Uint8Array(usize);
+  let s = 0, d = 0;
+  for (const [c, u] of blocks) {
+    if (!(c > 0) || !(u > 0) || s + c > data.length || d + u > usize) throw new Error(t("xisfBroken"));
+    const src = data.subarray(s, s + c);
+    // Teilblöcke gleicher Länge dürfen unkomprimiert abgelegt sein. Bei LZ4 gilt
+    // das immer (das Format hat keine Prüfsumme), sonst entscheidet der Versuch
+    let piece = null;
+    if (!(c === u && codec.startsWith("lz4"))) {
+      try { piece = one(src, u); } catch (e) { piece = null; }
+      if (piece && piece.length !== u) piece = null;
+    }
+    if (!piece) { if (c !== u) throw new Error(t("xisfBroken")); piece = src; }
+    out.set(piece, d);
+    s += c; d += u;
+  }
+  if (d !== usize) throw new Error(t("xisfBroken"));
+  return sh ? xisfUnshuffle(out, item) : out;
+}
+
+/** Länge des XML-Kopfs aus den ersten 16 Byte; wirft bei fremden Dateien. */
+function xisfHeaderLength(first) {
+  if (first.length < 16 || new TextDecoder("ascii").decode(first.subarray(0, 8)) !== "XISF0100") throw new Error(t("xisfBad"));
+  const len = new DataView(first.buffer, first.byteOffset, 16).getUint32(8, true);
+  if (!(len > 0)) throw new Error(t("xisfBad"));
+  return len;
+}
+
+/**
+ * XML-Kopf lesen. bytes = Dateianfang mit dem ganzen Kopf.
+ * @returns {{image: Element, h: object, width: number, height: number, channels: number}}
+ *   h = Kopfdaten wie aus einem FITS-Header (Schlüssel -> Text), ergänzt um
+ *   NAXIS1/NAXIS2 und, wo die FITS-Schlüsselwörter fehlen, um Ort und Optik
+ *   aus den XISF-Eigenschaften
+ */
+function xisfParseHeader(bytes) {
+  const len = xisfHeaderLength(bytes);
+  if (16 + len > bytes.length) throw new Error(t("xisfBroken"));
+  const doc = new DOMParser().parseFromString(new TextDecoder("utf-8").decode(bytes.subarray(16, 16 + len)), "application/xml");
+  const image = doc.getElementsByTagName("Image")[0];
+  if (doc.getElementsByTagName("parsererror").length || !image) throw new Error(t("xisfBad"));
+  const geo = (image.getAttribute("geometry") || "").split(":").map((x) => parseInt(x, 10));
+  if (geo.length !== 3 || !geo.every((x) => x > 0)) throw new Error(t("xisfFormat", image.getAttribute("geometry") || "?"));
+  const h = {};
+  for (const k of image.getElementsByTagName("FITSKeyword")) {
+    const name = (k.getAttribute("name") || "").trim().toUpperCase();
+    let v = (k.getAttribute("value") || "").trim();
+    if (v.startsWith("'")) v = v.slice(1, v.lastIndexOf("'") > 0 ? v.lastIndexOf("'") : undefined).trim();
+    if (name && name !== "HISTORY" && name !== "COMMENT") h[name] = v;
+  }
+  const prop = {};
+  for (const p of image.getElementsByTagName("Property")) prop[p.getAttribute("id")] = p.getAttribute("value");
+  const fill = (key, id, mul) => {
+    const v = parseFloat(prop[id]);
+    if (h[key] === undefined && isFinite(v)) h[key] = String(v * (mul || 1));
+  };
+  fill("RA", "Observation:Center:RA"); fill("DEC", "Observation:Center:Dec");
+  fill("FOCALLEN", "Instrument:Telescope:FocalLength", 1000);     // Meter -> Millimeter
+  fill("XPIXSZ", "Instrument:Sensor:XPixelSize");
+  h.NAXIS1 = String(geo[0]); h.NAXIS2 = String(geo[1]);
+  return { image, h, width: geo[0], height: geo[1], channels: geo[2] };
+}
+
+/**
+ * XISF-Bild dekodieren: UInt8/16/32, Float32/64, Grau oder RGB, planar oder
+ * verschachtelt, beide Byte-Reihenfolgen, alle Standard-Kompressionen. Eine
+ * Lösung (ältere PixInsight-Versionen schrieben WCS-Schlüsselwörter) oder der
+ * Ort für das eigene Plate-Solving werden mitgeliefert.
+ */
+function decodeXisf(buf, fileName) {
+  const bytes = new Uint8Array(buf);
+  const { image, h, width: w, height: hgt, channels } = xisfParseHeader(bytes);
+  const fmt = image.getAttribute("sampleFormat") || "";
+  const size = { UInt8: 1, UInt16: 2, UInt32: 4, Float32: 4, Float64: 8 }[fmt];
+  if (!size) throw new Error(t("xisfFormat", fmt || "?"));
+  const loc = (image.getAttribute("location") || "").split(":");
+  if (loc[0] !== "attachment") throw new Error(t("xisfFormat", loc[0] || "?"));
+  const pos = parseInt(loc[1], 10), blen = parseInt(loc[2], 10);
+  if (!(pos > 0) || !(blen > 0) || pos + blen > bytes.length) throw new Error(t("xisfBroken"));
+  let raw = bytes.subarray(pos, pos + blen);
+  const comp = image.getAttribute("compression");
+  if (comp) raw = xisfDecompress(raw, comp, image.getAttribute("subblocks"));
+  const plane = w * hgt, total = plane * channels;
+  if (raw.length < total * size) throw new Error(t("xisfBroken"));
+  // Farbbild nur bei RGB mit drei Kanälen; weitere Kanäle (Alpha) bleiben außen vor
+  const planes = (image.getAttribute("colorSpace") || "Gray") === "RGB" && channels >= 3 ? 3 : 1;
+  const interleaved = (image.getAttribute("pixelStorage") || "Planar").toLowerCase() === "normal";
+  const big = (image.getAttribute("byteOrder") || "little").toLowerCase() === "big";
+  let get, arr = null;
+  if (big && size > 1) {
+    const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    get = { UInt16: (i) => dv.getUint16(i * 2), UInt32: (i) => dv.getUint32(i * 4), Float32: (i) => dv.getFloat32(i * 4), Float64: (i) => dv.getFloat64(i * 8) }[fmt];
+  } else {
+    // typisierte Sicht braucht eine ausgerichtete Startposition
+    if (raw.byteOffset % size) raw = raw.slice();
+    const Ctor = { UInt8: Uint8Array, UInt16: Uint16Array, UInt32: Uint32Array, Float32: Float32Array, Float64: Float64Array }[fmt];
+    arr = new Ctor(raw.buffer, raw.byteOffset, total);
+    get = (i) => arr[i];
+  }
+  const n = plane * planes;
+  let vals;
+  if (arr && fmt === "Float32" && !interleaved) {
+    vals = arr.subarray(0, n);                 // der häufigste Fall: ohne Kopie (spart bei großen Bildern Hunderte MB)
+  } else {
+    vals = new Float32Array(n);
+    if (interleaved) {
+      for (let c = 0; c < planes; c++) for (let i = 0; i < plane; i++) vals[c * plane + i] = get(i * channels + c);
+    } else {
+      for (let i = 0; i < n; i++) vals[i] = get(i);
+    }
+  }
+  // Normierung wie bei FITS: gemeinsame Skala über alle Kanäle, Perzentile statt Extremwerte
+  const stride = Math.max(1, Math.floor(n / 1e6));
+  const sample = [];
+  for (let i = 0; i < n; i += stride) if (isFinite(vals[i])) sample.push(vals[i]);
+  sample.sort((a, b) => a - b);
+  const lo = sample.length ? sample[Math.floor((sample.length - 1) * 0.0002)] : 0;
+  const hi = sample.length ? sample[Math.floor((sample.length - 1) * 0.9998)] : 1;
+  const range = Math.max(1e-9, hi - lo);
+  const rgba = new Uint8ClampedArray(plane * 4);
+  for (let i = 0, d = 0; i < plane; i++, d += 4) {
+    rgba[d] = ((vals[i] - lo) / range) * 255;
+    if (planes === 3) {
+      rgba[d + 1] = ((vals[i + plane] - lo) / range) * 255;
+      rgba[d + 2] = ((vals[i + 2 * plane] - lo) / range) * 255;
+    } else {
+      rgba[d + 1] = rgba[d + 2] = rgba[d];
+    }
+    rgba[d + 3] = 255;
+  }
+  const c = document.createElement("canvas");
+  c.width = w; c.height = hgt;
+  c.getContext("2d").putImageData(new ImageData(rgba, w, hgt), 0, 0);
+  let wcs = null;
+  try { wcs = wcsFromHeader(h); } catch { /* keine Lösung in den Schlüsselwörtern */ }
+  return { canvas: c, width: w, height: hgt, name: fileName, wcs, hint: wcs ? null : psHintFromHeader(h), vals, planes };
+}
+
 async function decodeFile(file) {
   const name = file.name.toLowerCase();
   if (/\.(fits?|fts)$/.test(name)) {
     return decodeFits(await file.arrayBuffer(), file.name);
+  }
+  if (name.endsWith(".xisf")) {
+    const img = decodeXisf(await file.arrayBuffer(), file.name);
+    delete img.vals; delete img.planes;       // nur für Prüfungen, im Betrieb Speicher sparen
+    return img;
   }
   if (name.endsWith(".tif") || name.endsWith(".tiff")) {
     const buf = await file.arrayBuffer();
@@ -3859,6 +4056,13 @@ function parseWcsHeader(bytes) {
  */
 async function readWcsFile(file) {
   const first = new Uint8Array(await file.slice(0, 2880).arrayBuffer());
+  if (new TextDecoder("ascii").decode(first.subarray(0, 8)) === "XISF0100") {
+    let h;
+    try {
+      h = xisfParseHeader(new Uint8Array(await file.slice(0, 16 + xisfHeaderLength(first)).arrayBuffer())).h;
+    } catch (e) { throw wcsError("notfits"); }
+    try { return wcsFromHeader(h); } catch (e) { throw Object.assign(e, { hint: e.kind === "nosol" ? psHintFromHeader(h) : null }); }
+  }
   if (wcsIsTextHeader(first)) {
     const h = parseHeaderCards(new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer())).h;
     if (!Object.keys(h).length) throw wcsError("notfits");
@@ -12235,7 +12439,7 @@ function exportFilename(ext) {
 /**
  * Bevorzugter Weg: deterministischer Offline-Export über WebCodecs.
  * Jedes Frame wird einzeln gerendert und kodiert – das Ergebnis ist auch
- * dann flüssig (30 fps), wenn der Rechner nicht in Echtzeit rendern kann.
+ * dann flüssig (gewählte Bildrate), wenn der Rechner nicht in Echtzeit rendern kann.
  * Gibt false zurück, wenn WebCodecs/H.264 nicht verfügbar ist.
  */
 // Safari/WebKit: Der WebCodecs-Export erzeugt dort MP4s mit fehlerhaften
@@ -12542,7 +12746,7 @@ async function exportOffline(w, h, fps) {
     const blob = new Blob([muxer.target.buffer], { type: "video/" + container });
     const name = exportFilename(container);
     saveBlob(blob, name);
-    endExport(t("doneFps", name, (blob.size / 1e6).toFixed(1)));
+    endExport(t("doneFps", name, (blob.size / 1e6).toFixed(1), fps));
   } catch (err) {
     console.error(err);
     try { encoder.close(); } catch { /* bereits geschlossen */ }

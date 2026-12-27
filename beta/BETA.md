@@ -7,14 +7,37 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
-## Stand b6 (27.12.2026): alles aus Alpha a19, zugleich live
+## Stand b8 (27.12.2026): alles aus Alpha a22, zugleich live
 
-Alpha a19 komplett uebernommen und am selben Tag live gestellt (v2026-12-27-1),
-von Michael freigegeben: das Umzugspaket (Sicherungsdatei `.astrofly` und
-Umzugshinweis als Vorbereitung fuer `astrofly.michaeldoehler.com`), der neue
-Plate-Solve-Leser und das Plate-Solving in der App. Einzelheiten in
-`alpha/ALPHA.md` (Stand a17 bis a19). Beta und Live sind in `app.js`,
-`objectinfo.js`, `platesolve.js`, `style.css` und `i18n.js` byteidentisch.
+Alpha a22 komplett uebernommen und am selben Tag live gestellt (v2026-12-27-2),
+von Michael freigegeben. Neu in der Beta ist damit das Umzugspaket
+(Sicherungsdatei `.astrofly` und Umzugshinweis als Vorbereitung fuer
+`astrofly.michaeldoehler.com`). Live bekommt zusaetzlich, was die Beta schon
+hatte: den neuen Plate-Solve-Leser, das Plate-Solving in der App und XISF.
+Einzelheiten in `alpha/ALPHA.md` (Stand a17 bis a22). Beta und Live sind in
+`app.js`, `objectinfo.js`, `platesolve.js`, `style.css` und `i18n.js`
+byteidentisch.
+
+## Stand b7 (27.12.2026): Fertig-Meldung nennt die gewaehlte Bildrate
+
+Kleiner Fehler, in allen drei Kanaelen zugleich behoben (live v2026-12-27-1,
+Beta b7, Alpha a22): Nach einem Export mit 24, 25 oder 60 fps stand in der
+Meldung trotzdem "30 fps". Die Datei hatte schon immer die gewaehlte
+Bildrate, nur der Text war fest. `doneFps` bekommt die Bildrate jetzt
+uebergeben.
+
+## Stand b6 (27.12.2026): XISF direkt lesen
+
+Nur die XISF-Unterstuetzung aus Alpha a20, von Michael fuer die Beta
+freigegeben; das Umzugspaket (a17) ist weiterhin nicht enthalten. PixInsights
+Format laesst sich jetzt wie FITS oder TIFF laden (Starless, Sternmaske,
+einzelnes Bild, "Plate-Solve laden"); die Bildposition aus dem Kopf reicht dem
+eigenen Plate-Solving. Uebertragen als Patch der Alpha-Aenderung (`app.js`,
+`i18n.js`) plus `vendor/fzstd.js`, Dateiauswahl und Service Worker. Dabei
+auch die geradegezogenen Hinweise aus a20 ("im Feld Objekt" statt "unten")
+und die Formatliste ueber den Ladeknoepfen, die jetzt XISF nennt.
+Einzelheiten in `alpha/ALPHA.md` (Stand a20). Noch nicht mit einer echten
+Datei aus PixInsight geprueft. Live hat es noch nicht.
 
 ## Stand b5 (27.12.2026): Plate-Solving in der App
 

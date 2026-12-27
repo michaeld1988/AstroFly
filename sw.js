@@ -1,12 +1,12 @@
 // AstroFly - Service Worker: App-Huelle offline vorhalten
 // VERSION wird bei jedem Deploy zusammen mit den ?v=-Marken hochgezaehlt
-const VERSION = "2026-12-27-1";
+const VERSION = "2026-12-27-2";
 const SHELL = "astrofly-live-shell-" + VERSION;
 const LIBS = "astrofly-live-libs";
 const SHELL_FILES = [
   "./", "index.html",
   "style.css?v=" + VERSION, "i18n.js?v=" + VERSION, "objectinfo.js?v=" + VERSION, "platesolve.js?v=" + VERSION, "app.js?v=" + VERSION,
-  "vendor/pako.min.js", "vendor/mp4-muxer.js", "vendor/webm-muxer.js", "vendor/UTIF.js",
+  "vendor/pako.min.js", "vendor/fzstd.js", "vendor/mp4-muxer.js", "vendor/webm-muxer.js", "vendor/UTIF.js",
   "demo/orion_starless.jpg", "demo/orion_starmask.jpg", "demo/orion.wcs",
   "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
 ];

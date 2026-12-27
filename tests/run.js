@@ -222,7 +222,9 @@ async function testChannel(browser, base, channel) {
       for (let i = 0; i < 100 && ok && window.__savedBlob === null; i++) await new Promise((r) => setTimeout(r, 100));
       return { ok, size: window.__savedBlob, status: document.getElementById("exportStatus").textContent };
     });
-    check(channel, "Offline-Export liefert Datei", exp.ok === false || (exp.size > 2000), exp.ok === false ? "kein WebCodecs (uebersprungen)" : `${exp.size} Bytes`);
+    // die Fertig-Meldung nennt die Bildrate des Exports (hier 24), nicht fest 30
+    check(channel, "Offline-Export liefert Datei, Meldung nennt die gewaehlte Bildrate", exp.ok === false || (exp.size > 2000 && /\b24 fps\)/.test(exp.status)),
+      exp.ok === false ? "kein WebCodecs (uebersprungen)" : `${exp.size} Bytes | ${exp.status}`);
 
     // Exportgroessen: 21:9 in 4K waere 5040 x 2160 - so breit kodiert H.264 nicht, der Export
     // fiel still auf WebM zurueck. Die laengere Kante bleibt deshalb bei 3840 px
@@ -775,6 +777,53 @@ async function testChannel(browser, base, channel) {
           down || (real.key === "psSolved" && real.sep < 30 && Math.abs(real.scaleErr) < 0.3 && real.matched >= 40 && real.name === "AstroFly: M 42"),
           down ? "Katalogserver antworten nicht (uebersprungen)" : JSON.stringify(real));
       }
+    }
+    // XISF (PixInsight) direkt lesen. Die Pruefdateien unter tests/fixtures/xisf
+    // stammen aus einer unabhaengigen Bibliothek (Python-Paket xisf), drei Sonderfaelle sind von Hand
+    // gebaut und von ihr zurueckgelesen. Bildinhalt nach fester Formel, hier nachgerechnet
+    {
+      const xf = await page.evaluate(async () => {
+        const W = 64, H = 48, plane = W * H;
+        const smooth = (x, y, c) => (x * 7 + y * 13 + c * 29) % 251;
+        const noise = (x, y, c) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(c, 83492791)) & 0xffff;
+        const scale = { u8: (k) => k, u16: (k) => k * 257, u32: (k) => Math.fround(k * 16843009), f32: (k) => Math.fround(k / 250), f64: (k) => Math.fround(k / 250) };
+        const cases = { gray_u8_plain: ["u8", 1], rgb_u16_zlib: ["u16", 3], rgb_u16_zlib_sh: ["u16", 3], rgb_u32_zlib_sh: ["u32", 3], gray_f32_lz4: ["f32", 1], rgb_f32_lz4_sh: ["f32", 3],
+          rgb_f32_lz4hc_sh: ["f32", 3], gray_f64_zstd: ["f64", 1], rgb_f32_zstd_sh: ["f32", 3], rgb_u8_zlib: ["u8", 3], rgb_f32_plain_wcs: ["f32", 3], rgb_f32_zstd_sh_sub: ["f32", 3],
+          rgb_u16_lz4_sh_sub_mixed: ["mixed", 3], rgb_u16_zlib_sub_mixed: ["mixed", 3], rgb_u16_normal_plain: ["u16", 3], rgb_f32_big_zlib_sh: ["f32", 3], rgba_u8_plain: ["u8", 3] };
+        const load = async (name) => new Uint8Array(await (await fetch("../tests/fixtures/xisf/" + name + ".xisf")).arrayBuffer());
+        const bad = [];
+        let extra = {};
+        for (const [name, [fmt, planes]] of Object.entries(cases)) {
+          try {
+            const img = decodeXisf((await load(name)).buffer, name);
+            let wrong = img.width !== W || img.height !== H || img.planes !== planes ? 1 : 0;
+            for (let c = 0; !wrong && c < planes; c++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+              const want = fmt === "mixed" ? (y < H / 2 ? smooth(x, y, c) : noise(x, y, c)) : scale[fmt](smooth(x, y, c));
+              if (img.vals[c * plane + y * W + x] !== want) wrong++;
+            }
+            if (wrong) bad.push(name + ":" + wrong);
+            if (name === "gray_u8_plain") { const px = img.canvas.getContext("2d").getImageData(0, 0, W, H).data; extra.canvas = [px[0], px[4 * (W - 1)], px[4 * (plane - 1)]].join(","); }
+            if (name === "rgb_f32_zstd_sh") extra.hint = img.hint && !img.wcs ? img.hint.ra.toFixed(4) + " " + img.hint.dec.toFixed(4) : "fehlt";
+            if (name === "rgb_f32_plain_wcs") extra.wcs = img.wcs ? img.wcs.crval1 + " " + img.wcs.crval2 + " " + img.wcs.naxis1 + "x" + img.wcs.naxis2 : "fehlt";
+          } catch (e) { bad.push(name + ": " + e.message.slice(0, 50)); }
+        }
+        // Kopf allein (Knopf "Plate-Solve laden") und kaputte Dateien
+        const asFile = async (n) => new File([await load(n)], n + ".xisf");
+        const kind = async (f) => { try { const w = await readWcsFile(f); return "wcs " + w.crval1; } catch (e) { return e.kind + (e.hint ? " hint" : ""); } };
+        const msg = (bytes) => { try { decodeXisf(bytes.buffer, "x"); return "kein Fehler"; } catch (e) { return e.message; } };
+        const zs = await load("rgb_f32_zstd_sh");
+        const codec = zs.slice(); const at = new TextDecoder("latin1").decode(codec.subarray(0, 4000)).indexOf("zstd+sh:"); codec.set(new TextEncoder().encode("zxxx"), at);
+        // ueber decodeFile (Dateiendung) kommt dasselbe Bild, ohne die Pruef-Felder
+        const viaFile = await decodeFile(await asFile("rgb_u16_zlib_sh"));
+        return { n: Object.keys(cases).length, bad, ...extra, head: [await kind(await asFile("rgb_f32_plain_wcs")), await kind(await asFile("rgb_f32_zstd_sh")), await kind(await asFile("gray_u8_plain"))].join(" | "),
+          cut: msg(zs.slice(0, zs.length - 500)) === t("xisfBroken"), other: msg(new TextEncoder().encode("SIMPLE  =" + " ".repeat(200))) === t("xisfBad"), codec: msg(codec) === t("xisfCodec", "zxxx+sh"),
+          viaFile: viaFile.width + "x" + viaFile.height + " " + (viaFile.vals === undefined) };
+      });
+      check(channel, `XISF: alle ${xf.n} Pruefdateien richtig gelesen (zlib, LZ4, Zstandard, Byte-Shuffling, Teilbloecke, Big-Endian, verschachtelt, Alphakanal)`,
+        xf.bad.length === 0 && xf.canvas === "0,194,49" && xf.viaFile === "64x48 true", JSON.stringify({ falsch: xf.bad, bild: xf.canvas, ueberDatei: xf.viaFile }));
+      check(channel, "XISF: Loesung oder Bildposition aus dem Kopf, klare Meldungen bei kaputten Dateien",
+        xf.hint === "83.8600 -4.7764" && xf.wcs === "83.82 -5.39 64x48" && xf.head === "wcs 83.82 | nosol hint | nosol" && xf.cut && xf.other && xf.codec,
+        JSON.stringify({ hinweis: xf.hint, wcs: xf.wcs, kopf: xf.head, abgeschnitten: xf.cut, fremd: xf.other, kompression: xf.codec }));
     }
     check(channel, "Keine JS-Fehler insgesamt", errors.length === 0, errors.slice(0, 2).join(" | "));
   } catch (e) {

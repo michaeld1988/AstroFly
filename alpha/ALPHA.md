@@ -11,6 +11,58 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a22 (27.12.2026): Fertig-Meldung nennt die gewaehlte Bildrate
+
+Kleiner Fehler, in allen drei Kanaelen zugleich behoben (live v2026-12-27-1,
+Beta b7, Alpha a22): Nach einem Export mit 24, 25 oder 60 fps stand in der
+Meldung trotzdem "30 fps". Die Datei hatte schon immer die gewaehlte
+Bildrate, nur der Text war fest. `doneFps` bekommt die Bildrate jetzt
+uebergeben.
+
+## Stand a21 (27.12.2026): Formatliste nennt XISF
+
+Nur ein Wort: Die Zeile ueber den Ladeknoepfen lautet jetzt "(TIFF, FITS,
+XISF, PNG, JPG)". Zugleich ging XISF als Beta b6 in die Beta.
+
+## Stand a20 (27.12.2026): XISF direkt lesen
+
+PixInsights eigenes Format laesst sich jetzt wie FITS oder TIFF laden: als
+Starless-Bild, Sternmaske, einzelnes Bild mit Sternen und ueber "Plate-Solve
+laden" (dann wird nur der Kopf gelesen). `decodeXisf`, `xisfParseHeader`,
+`xisfDecompress`, `lz4Block` in `app.js`.
+
+- **Format:** XISF 1.0, monolithisch. Kennung `XISF0100`, Kopflaenge (uint32
+  LE), 4 Byte reserviert, XML-Kopf, Datenbloecke. Bild als `<Image
+  geometry="B:H:K" sampleFormat location="attachment:pos:laenge">`, Zeilen von
+  oben nach unten.
+- **Gelesen werden:** UInt8/16/32, Float32/64; Grau und RGB (ein Alphakanal
+  wird uebergangen); planar und verschachtelt; beide Byte-Reihenfolgen;
+  Kompression zlib (pako), LZ4 und LZ4HC (eigener Entpacker fuer das
+  Blockformat), Zstandard (`vendor/fzstd.js`, 8 KB, MIT), jeweils mit
+  Byte-Shuffling und mit Teilbloecken (`subblocks`, auch unkomprimierte
+  Teilbloecke gleicher Laenge - bei LZ4 immer als Kopie, wie PixInsight).
+- **Kopfdaten:** `<FITSKeyword>` wie ein FITS-Header. Daraus kommt eine
+  WCS-Loesung (aeltere PixInsight-Versionen) oder der Ort fuer das eigene
+  Plate-Solving; fehlen die Schluesselwoerter, greifen die XISF-Eigenschaften
+  `Observation:Center:RA/Dec`, `Instrument:Telescope:FocalLength` (Meter),
+  `Instrument:Sensor:XPixelSize`.
+- **Nicht gelesen:** PixInsights gespeicherte Loesung
+  (`PCL:AstrometricSolution:*`). Ohne echte Datei aus PixInsight laesst sich
+  nicht pruefen, wie Bezugspunkt und Matrix abgelegt sind; das eigene
+  Plate-Solving liefert die Loesung in Sekunden. Pruefsummen (`checksum`)
+  werden nicht nachgerechnet.
+
+Geprueft: 17 Pruefdateien in `tests/fixtures/xisf/` - 14 aus dem
+unabhaengigen Python-Paket `xisf` 1.1, drei Sonderfaelle von Hand gebaut und
+von diesem Paket zurueckgelesen; Bildinhalt nach fester Formel, der Test
+rechnet jeden Wert nach. Das Bild des Nutzers (2717 x 2798, RGB, Float32) als
+XISF in vier Kompressionen: Ladezeit 0,9 bis 2,0 s (FITS 1,6 s), danach ohne
+Eingabe geloest, 0,4 Bogensekunden neben PixInsights Bildmitte.
+
+Dabei bestaetigt: dasselbe Bild erscheint aus dem FITS senkrecht gespiegelt
+(`ROWORDER = 'TOP-DOWN'` wird nicht beachtet), aus dem XISF richtig herum. Die
+Korrektur fuer FITS steht weiter aus (siehe a19).
+
 ## Stand a19 (27.12.2026): Plate-Solving in der App
 
 Anlass: derselbe Nutzer wie bei a18. Seine Datei kam aus PixInsight 1.9.6 und

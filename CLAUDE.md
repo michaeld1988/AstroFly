@@ -13,7 +13,7 @@ kein Build-Schritt, alles läuft lokal im Browser.
 - Claude ist der alleinige Entwickler; Michael testet, gibt Feedback und
   entscheidet über Releases.
 
-## Kern-Features (Stand: 27. Dezember 2026, live v2026-12-27-1)
+## Kern-Features (Stand: 27. Dezember 2026, live v2026-12-27-2)
 
 **Neu mit v2026-12-23-1 (Beta b1/b2 = Alpha a14/a15 komplett live):**
 Wolken-Objekte (Tiefen-Engine v3), Look-Regler in Lightroom-Gruppen mit
@@ -261,7 +261,7 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   unverändert. Details und Lehren in `alpha/ALPHA.md` (Stand a16). Ein
   ASU-Aufruf mit `-out.add=_RAJ,_DEJ` liefert J2000-Dezimalgrad für jeden
   Katalog, auch wenn dessen eigene Spalten B1900 oder Stunden/Minuten sind
-- **Umzugspaket (seit v2026-12-27-1 in allen Kanälen):** Projekte und eigene
+- **Umzugspaket (seit v2026-12-27-2 in allen Kanälen):** Projekte und eigene
   Presets hängen im Browser an der Adresse der Seite. Für den geplanten Umzug
   auf `astrofly.michaeldoehler.com` gibt es die Sicherungsdatei `.astrofly`
   (`backupBuild`, `backupImport` in `app.js`, Knöpfe im Projekte-Tab) und den
@@ -272,13 +272,13 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   abgeschlossen ist und die Ankündigung nicht mehr gebraucht wird, bleibt der
   Hinweis für Nachzügler an der alten Adresse stehen; `MOVE.announce` steuert
   nur die Ankündigung vor dem Umzug
-- **Plate-Solve-Leser (seit v2026-12-27-1 in allen Kanälen):** `readWcsFile`
+- **Plate-Solve-Leser (seit v2026-12-27-2 in allen Kanälen):** `readWcsFile`
   liest den Header bis END, die Textform von ASTAP (`.wcs` ohne `-wcs`, `.ini`),
   weitere Abschnitte (komprimierte FITS) und Zahlen mit Exponent "D"; Fehler
   tragen `kind` (`nosol`, `proj`, `notfits`) und werden als eigene Meldung
   gezeigt. Der synchrone `parseWcsHeader` (Bild-Lader, Demo) nutzt denselben
   Kern `wcsFromHeader`. Einzelheiten in `alpha/ALPHA.md` (Stand a18)
-- **Plate-Solving in der App (seit v2026-12-27-1 in allen Kanälen):**
+- **Plate-Solving in der App (seit v2026-12-27-2 in allen Kanälen):**
   `platesolve.js` (je Kanal) löst das Bild selbst, wenn ein grober Ort bekannt ist
   (Eingabe: Koordinaten, M/NGC/IC/Sh2, Eigenname; oder `RA`/`DEC` aus einem
   FITS-Kopf). Vierergruppen-Vergleich mit UCAC4, Tycho-2 oder Hipparcos über
@@ -288,6 +288,12 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   Lehre: PixInsight schreibt seit 1.8.9-2 keine WCS mehr in FITS, nur noch die
   Bildmitte und Brennweite. Verfahren, Messwerte und offene Punkte (ROWORDER,
   XISF) in `alpha/ALPHA.md` (Stand a19)
+- **XISF (seit v2026-12-27-2 in allen Kanälen):** `decodeXisf` in `app.js` liest
+  PixInsights Format direkt (alle Standard-Kompressionen, `vendor/fzstd.js` für
+  Zstandard, eigener LZ4-Entpacker). Prüfdateien in `tests/fixtures/xisf/`,
+  erzeugt mit dem Python-Paket `xisf` als unabhängiger Referenz. PixInsights
+  gespeicherte Lösung wird bewusst noch nicht gelesen (keine echte Datei zum
+  Prüfen). Einzelheiten in `alpha/ALPHA.md` (Stand a20)
 - Katalogserver im Browser (Stand Oktober 2026): ESA-Gaia-TAP sendet keinen
   CORS-Header, TAPVizieR sendet ihn doppelt (`*, *`) – beides blockt der
   Browser. Funktionieren: VizieR-ASU (`vizier.cds.unistra.fr/viz-bin/asu-tsv`),
