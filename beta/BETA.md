@@ -7,6 +7,14 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
+## Stand b7 (27.12.2026): Fertig-Meldung nennt die gewaehlte Bildrate
+
+Kleiner Fehler, in allen drei Kanaelen zugleich behoben (live v2026-12-27-1,
+Beta b7, Alpha a22): Nach einem Export mit 24, 25 oder 60 fps stand in der
+Meldung trotzdem "30 fps". Die Datei hatte schon immer die gewaehlte
+Bildrate, nur der Text war fest. `doneFps` bekommt die Bildrate jetzt
+uebergeben.
+
 ## Stand b6 (27.12.2026): XISF direkt lesen
 
 Nur die XISF-Unterstuetzung aus Alpha a20, von Michael fuer die Beta
