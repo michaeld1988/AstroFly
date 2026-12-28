@@ -872,7 +872,8 @@ async function testChannel(browser, base, channel) {
       const a2 = await snap();
       // 3) neue Sternmaske: die Loesung ist veraltet; ohne Ort und ohne Eintrag wird nach dem Objekt gefragt
       const seq = await page.evaluate(() => state.slotSeq.stars);
-      await page.setInputFiles("#fileStars", path.join(ROOT, channel, "demo", "orion_starmask.jpg"));
+      // Root hat keinen eigenen Ordner: seine Dateien liegen direkt im Repo
+      await page.setInputFiles("#fileStars", path.join(ROOT, channel === "root" ? "" : channel, "demo", "orion_starmask.jpg"));
       await page.waitForFunction((n) => state.slotSeq.stars > n && state.maskStarCount > 8, seq, { timeout: 60000 }).catch(() => null);
       await quiet();
       const a3 = await snap();
