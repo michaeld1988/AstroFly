@@ -79,6 +79,9 @@ Switch to **Pro mode** anytime for every individual control.
 - **XISF files from PixInsight:** load them directly as starless image, star
   mask or single image, in all standard compressions. The image position in
   the file is enough for AstroFly to plate-solve the image itself
+- **Automatic plate solving:** tick the box below the load buttons and AstroFly
+  solves the image right after loading. Coordinates from the file header are
+  filled in for you; if the file has none, AstroFly asks for the object
 
 ## 🆕 New in October 2026
 

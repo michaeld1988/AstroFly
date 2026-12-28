@@ -7,16 +7,28 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
-## Stand b8 (27.12.2026): alles aus Alpha a22, zugleich live
+## Stand b9 (28.12.2026): alles aus Alpha a23, zugleich live
 
-Alpha a22 komplett uebernommen und am selben Tag live gestellt (v2026-12-27-2),
+Alpha a23 komplett uebernommen und am selben Tag live gestellt (v2026-12-28-1),
 von Michael freigegeben. Neu in der Beta ist damit das Umzugspaket
 (Sicherungsdatei `.astrofly` und Umzugshinweis als Vorbereitung fuer
 `astrofly.michaeldoehler.com`). Live bekommt zusaetzlich, was die Beta schon
-hatte: den neuen Plate-Solve-Leser, das Plate-Solving in der App und XISF.
-Einzelheiten in `alpha/ALPHA.md` (Stand a17 bis a22). Beta und Live sind in
-`app.js`, `objectinfo.js`, `platesolve.js`, `style.css` und `i18n.js`
-byteidentisch.
+hatte: den neuen Plate-Solve-Leser, das Plate-Solving in der App, XISF und
+das automatische Loesen beim Laden. Einzelheiten in `alpha/ALPHA.md` (Stand
+a17 bis a23). Beta und Live sind in `app.js`, `objectinfo.js`,
+`platesolve.js`, `style.css` und `i18n.js` byteidentisch.
+
+## Stand b8 (28.12.2026): Koordinaten eintragen, automatisch platesolven
+
+Nur die Aenderung aus Alpha a23, von Michael fuer die Beta freigegeben; das
+Umzugspaket (a17) ist weiterhin nicht enthalten. Bringt eine Datei RA/Dec im
+Kopf mit, stehen die Koordinaten von selbst im Objektfeld. Ein Haken im
+Abschnitt "Bilder laden" loest das Bild nach dem Laden ohne Zutun; ohne Ort
+fragt die App nach dem Objekt, zu wenige Sterne geben eine Fehlermeldung.
+Dazu bleibt die Ueberschrift "Bilder laden" einzeilig. Uebertragen als Patch
+der Alpha-Aenderung (`app.js`, `i18n.js`, `platesolve.js`, `style.css`) plus
+dem neuen Block in `index.html`. Einzelheiten in `alpha/ALPHA.md` (Stand a23).
+Live hat es noch nicht.
 
 ## Stand b7 (27.12.2026): Fertig-Meldung nennt die gewaehlte Bildrate
 
