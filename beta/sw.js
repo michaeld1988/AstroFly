@@ -1,6 +1,6 @@
 // AstroFly Beta - Service Worker: App-Huelle offline vorhalten
 // VERSION wird bei jedem Deploy zusammen mit den ?v=-Marken hochgezaehlt
-const VERSION = "2026-12-27-b7";
+const VERSION = "2026-12-28-b8";
 const SHELL = "astrofly-beta-shell-" + VERSION;
 const LIBS = "astrofly-beta-libs";
 const SHELL_FILES = [
