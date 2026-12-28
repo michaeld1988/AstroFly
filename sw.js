@@ -1,12 +1,12 @@
 // AstroFly - Service Worker: App-Huelle offline vorhalten
 // VERSION wird bei jedem Deploy zusammen mit den ?v=-Marken hochgezaehlt
-const VERSION = "2026-12-27-1";
+const VERSION = "2026-12-28-1";
 const SHELL = "astrofly-live-shell-" + VERSION;
 const LIBS = "astrofly-live-libs";
 const SHELL_FILES = [
   "./", "index.html",
-  "style.css?v=" + VERSION, "i18n.js?v=" + VERSION, "objectinfo.js?v=" + VERSION, "app.js?v=" + VERSION,
-  "vendor/pako.min.js", "vendor/mp4-muxer.js", "vendor/webm-muxer.js", "vendor/UTIF.js",
+  "style.css?v=" + VERSION, "i18n.js?v=" + VERSION, "objectinfo.js?v=" + VERSION, "platesolve.js?v=" + VERSION, "app.js?v=" + VERSION,
+  "vendor/pako.min.js", "vendor/fzstd.js", "vendor/mp4-muxer.js", "vendor/webm-muxer.js", "vendor/UTIF.js",
   "demo/orion_starless.jpg", "demo/orion_starmask.jpg", "demo/orion.wcs",
   "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
 ];
@@ -34,6 +34,9 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
+  // Ausdruecklich ungecachte Anfragen (z. B. die Umzugs-Pruefung der App) gehen
+  // direkt ins Netz - cache-first wuerde eine Weiterleitung sonst verdecken
+  if (req.cache === "no-store") return;
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {
     // beta/ und alpha/ sind eigene Kanaele mit eigenem Service Worker

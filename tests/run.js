@@ -425,7 +425,7 @@ async function testChannel(browser, base, channel) {
       swc.prefix && swc.others.length === 0 && swc.name === swc.wantName && swc.controlled && swc.shell === 1 && swc.icons && (swc.foreign === null || swc.foreign.length === 0),
       JSON.stringify(swc));
 
-    if (channel === "alpha") {
+    {
       // --- Sicherungsdatei: Projekte und eigene Presets als Datei, hin und zurueck
       const bk = await page.evaluate(async () => {
         const sha = async (blob) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))]
@@ -585,6 +585,9 @@ async function testChannel(browser, base, channel) {
         viaUi.n === 2 && viaUi.bytesOk && viaUi.presets === 2 && viaUi.loaded, JSON.stringify(viaUi));
 
       // --- Umzugshinweis: nur an der alten Adresse, vorher als Ankuendigung, nachher mit dem Weg zur neuen
+      // die neue Adresse behaelt den Kanal: Root ohne Zusatz, beta/ und alpha/ mit
+      const mvSub = channel === "root" ? "" : channel + "/";
+      const mvAddr = "astrofly.michaeldoehler.com" + (mvSub ? "/" + channel : "");
       const mv = await (async () => {
         const out = {};
         const snap = () => page.evaluate(() => ({ kind: moveKind, shown: !$("moveBanner").hidden, text: $("moveText").textContent,
@@ -630,7 +633,7 @@ async function testChannel(browser, base, channel) {
       })();
       check(channel, "Umzugshinweis: nur an der alten Adresse, Ankuendigung laesst sich vertagen",
         mv.table === ",,soon,,done,doneEmpty" && !mv.elsewhere.shown && mv.soon.kind === "soon" && mv.soon.shown && mv.soon.backup && mv.soon.later && !mv.soon.open &&
-        mv.soon.text.includes("astrofly.michaeldoehler.com/alpha") && mv.target === "https://astrofly.michaeldoehler.com/alpha/" && !mv.snoozed.shown && !mv.snoozedStill.shown,
+        mv.soon.text.includes(mvAddr + ".") && mv.target === "https://astrofly.michaeldoehler.com/" + mvSub && !mv.snoozed.shown && !mv.snoozedStill.shown,
         JSON.stringify({ tabelle: mv.table, fremd: mv.elsewhere.shown, vorher: mv.soon, ziel: mv.target, vertagt: !mv.snoozed.shown, bleibtZu: !mv.snoozedStill.shown }));
       check(channel, "Umzugshinweis: Weiterleitung der alten Adresse wird durch den Service Worker hindurch erkannt",
         mv.probe.controlled && mv.probe.moved === true && mv.done.kind === "done" && mv.done.shown && mv.done.backup && mv.done.open && !mv.done.later &&
@@ -638,9 +641,8 @@ async function testChannel(browser, base, channel) {
         mv.back.kind === null && !mv.back.shown && mv.seen === null,
         JSON.stringify({ probe: mv.probe, nachher: mv.done.kind, bleibt: mv.kept.kind, sicherung: mv.bannerBackup.size, status: mv.bannerBackup.status.slice(0, 60), leer: mv.doneEmpty.kind, zurueck: mv.back.kind, merker: mv.seen }));
     }
-    // Plate-Solve-Datei lesen: was Loeser wirklich schreiben, nicht nur die Form von astrometry.net.
-    // Root bekommt den Leser mit dem naechsten Live-Paket
-    if (channel !== "root") {
+    // Plate-Solve-Datei lesen: was Loeser wirklich schreiben, nicht nur die Form von astrometry.net
+    {
       const wr = await page.evaluate(async () => {
         const raw = (s) => s.padEnd(80).slice(0, 80);
         const card = (k, v) => raw(k.padEnd(8) + "= " + (typeof v === "string" ? ("'" + v.padEnd(8) + "'") : String(v).padStart(20)));
@@ -693,8 +695,8 @@ async function testChannel(browser, base, channel) {
         ui1.name === "bild.wcs" && Math.abs(ui1.ra - 83.82) < 1e-9 && ui1.status === ui1.want && !ui2.wcs && ui2.status === ui2.want,
         JSON.stringify({ geladen: ui1.name, status: ui1.status.slice(0, 50), ohne: ui2.status.slice(0, 70) }));
     }
-    // Plate-Solving in der App (Alpha und Beta; Root bekommt es mit dem naechsten Live-Paket)
-    if (channel !== "root") {
+    // Plate-Solving in der App
+    {
       // --- Rechenkern ohne Netz: kuenstlicher Himmel, bekannte Lage, Katalog aus dem Speicher
       const ps = await page.evaluate(async () => {
         const rng = (seed) => { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
@@ -776,10 +778,10 @@ async function testChannel(browser, base, channel) {
           down ? "Katalogserver antworten nicht (uebersprungen)" : JSON.stringify(real));
       }
     }
-    // XISF (PixInsight) direkt lesen - Alpha und Beta. Die Pruefdateien unter tests/fixtures/xisf
+    // XISF (PixInsight) direkt lesen. Die Pruefdateien unter tests/fixtures/xisf
     // stammen aus einer unabhaengigen Bibliothek (Python-Paket xisf), drei Sonderfaelle sind von Hand
     // gebaut und von ihr zurueckgelesen. Bildinhalt nach fester Formel, hier nachgerechnet
-    if (channel !== "root") {
+    {
       const xf = await page.evaluate(async () => {
         const W = 64, H = 48, plane = W * H;
         const smooth = (x, y, c) => (x * 7 + y * 13 + c * 29) % 251;
@@ -823,10 +825,10 @@ async function testChannel(browser, base, channel) {
         xf.hint === "83.8600 -4.7764" && xf.wcs === "83.82 -5.39 64x48" && xf.head === "wcs 83.82 | nosol hint | nosol" && xf.cut && xf.other && xf.codec,
         JSON.stringify({ hinweis: xf.hint, wcs: xf.wcs, kopf: xf.head, abgeschnitten: xf.cut, fremd: xf.other, kompression: xf.codec }));
     }
-    // Automatisch platesolven (Alpha und Beta): der Ort aus dem Dateikopf steht im Objektfeld, der Haken im
+    // Automatisch platesolven: der Ort aus dem Dateikopf steht im Objektfeld, der Haken im
     // Abschnitt "Bilder laden" loest nach dem Laden von selbst. Loeser und Namenssuche sind hier ersetzt -
     // geprueft wird der Ablauf darum herum (wann geloest wird, wann gefragt, wann eine Loesung bleibt)
-    if (channel !== "root") {
+    {
       const fmt = await page.evaluate(() => {
         const bad = [];
         for (const [ra, dec] of [[83.8600437, -4.7763614], [0, 0], [359.99999, 89.99999], [10.68471, 41.26875], [201.365, -43.0192], [83.82, -0.0001], [359.9999999, -0.4], [299.999999, 5.999999]]) {
@@ -870,7 +872,8 @@ async function testChannel(browser, base, channel) {
       const a2 = await snap();
       // 3) neue Sternmaske: die Loesung ist veraltet; ohne Ort und ohne Eintrag wird nach dem Objekt gefragt
       const seq = await page.evaluate(() => state.slotSeq.stars);
-      await page.setInputFiles("#fileStars", path.join(ROOT, channel, "demo", "orion_starmask.jpg"));
+      // Root hat keinen eigenen Ordner: seine Dateien liegen direkt im Repo
+      await page.setInputFiles("#fileStars", path.join(ROOT, channel === "root" ? "" : channel, "demo", "orion_starmask.jpg"));
       await page.waitForFunction((n) => state.slotSeq.stars > n && state.maskStarCount > 8, seq, { timeout: 60000 }).catch(() => null);
       await quiet();
       const a3 = await snap();

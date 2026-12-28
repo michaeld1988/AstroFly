@@ -7,6 +7,17 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
+## Stand b9 (28.12.2026): alles aus Alpha a23, zugleich live
+
+Alpha a23 komplett uebernommen und am selben Tag live gestellt (v2026-12-28-1),
+von Michael freigegeben. Neu in der Beta ist damit das Umzugspaket
+(Sicherungsdatei `.astrofly` und Umzugshinweis als Vorbereitung fuer
+`astrofly.michaeldoehler.com`). Live bekommt zusaetzlich, was die Beta schon
+hatte: den neuen Plate-Solve-Leser, das Plate-Solving in der App, XISF und
+das automatische Loesen beim Laden. Einzelheiten in `alpha/ALPHA.md` (Stand
+a17 bis a23). Beta und Live sind in `app.js`, `objectinfo.js`,
+`platesolve.js`, `style.css` und `i18n.js` byteidentisch.
+
 ## Stand b8 (28.12.2026): Koordinaten eintragen, automatisch platesolven
 
 Nur die Aenderung aus Alpha a23, von Michael fuer die Beta freigegeben; das

@@ -65,6 +65,23 @@ Switch to **Pro mode** anytime for every individual control.
   (simple method for wide fields)
 - **Object names keep working when SIMBAD is down:** if none of the SIMBAD
   servers answers, the names come from the NGC/IC and Sharpless catalogs
+- **Backup file for projects:** save all projects with their images and your
+  own presets in one `.astrofly` file and load it in another browser, on
+  another device or at a new address of AstroFly
+- **Plate-solve files from more programs:** AstroFly now reads the `.wcs` and
+  `.ini` files ASTAP writes, compressed FITS and very long FITS headers, and
+  says clearly when a file contains no solution
+- **Plate solving inside AstroFly:** no solved file needed anymore. Enter the
+  object in your image (M 42, NGC 7000, Horsehead …) or its coordinates and
+  AstroFly works out position, scale and rotation from the stars. FITS files
+  that carry the telescope position need no input at all. Only coordinates go
+  to the catalog server, never your image
+- **XISF files from PixInsight:** load them directly as starless image, star
+  mask or single image, in all standard compressions. The image position in
+  the file is enough for AstroFly to plate-solve the image itself
+- **Automatic plate solving:** tick the box below the load buttons and AstroFly
+  solves the image right after loading. Coordinates from the file header are
+  filled in for you; if the file has none, AstroFly asks for the object
 
 ## 🆕 New in October 2026
 
@@ -114,8 +131,8 @@ of text you can copy, share and paste back in.
 ## Usage
 
 1. **Load images** – select a starless image and a star mask as TIFF, FITS,
-   PNG or JPG, or drag & drop them (16-bit TIFF and 8/16/32-bit integer or
-   float FITS are supported, mono or RGB). **Bonus:** if a loaded FITS
+   XISF, PNG or JPG, or drag & drop them (16-bit TIFF and 8/16/32-bit integer
+   or float FITS and XISF are supported, mono or RGB). **Bonus:** if a loaded FITS
    contains a plate-solve solution in its header (e.g. solved in Siril,
    PixInsight or ASTAP before export), AstroFly picks it up automatically –
    the Gaia matching and object detection in the Science tab are then ready

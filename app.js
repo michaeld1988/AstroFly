@@ -2094,13 +2094,212 @@ function decodeFits(buf, fileName) {
   c.getContext("2d").putImageData(new ImageData(rgba, w, hgt), 0, 0);
   let wcs = null;
   try { wcs = parseWcsHeader(bytes.subarray(0, dataStart)); } catch { /* keine Lösung im Header */ }
-  return { canvas: c, width: w, height: hgt, name: fileName, wcs };
+  // ohne Lösung: wohin das Teleskop zeigte, als Hinweis für das eigene Plate-Solving
+  return { canvas: c, width: w, height: hgt, name: fileName, wcs, hint: wcs ? null : psHintFromHeader(h), object: psObjectFromHeader(h) };
+}
+
+// ---------------------------------------------------------------- XISF (PixInsight)
+// XISF 1.0, monolithische Datei: Kennung "XISF0100", Länge des XML-Kopfs
+// (uint32, little endian), 4 Byte reserviert, XML-Kopf, danach die Datenblöcke.
+// Das Bild steht als <Image geometry="Breite:Höhe:Kanäle" sampleFormat=…
+// location="attachment:Position:Länge">, wahlweise komprimiert (zlib, lz4,
+// lz4hc, zstd; "+sh" = Byte-Shuffling) und in Teilblöcken (subblocks). Die
+// Zeilen laufen von oben nach unten. FITS-Schlüsselwörter liegen als
+// <FITSKeyword name= value=> im Bild-Element.
+
+/** LZ4-Blockformat (ohne Rahmen) entpacken; size = erwartete Länge. */
+function lz4Block(src, size) {
+  const dst = new Uint8Array(size), n = src.length;
+  let s = 0, d = 0;
+  while (s < n) {
+    const token = src[s++];
+    let lit = token >> 4;
+    if (lit === 15) { let b; do { b = src[s++]; lit += b; } while (b === 255); }
+    if (s + lit > n || d + lit > size) throw new Error("LZ4");
+    dst.set(src.subarray(s, s + lit), d);
+    s += lit; d += lit;
+    if (s >= n) break;                       // die letzte Folge besteht nur aus Literalen
+    const off = src[s] | (src[s + 1] << 8);
+    s += 2;
+    let len = (token & 15) + 4;
+    if ((token & 15) === 15) { let b; do { b = src[s++]; len += b; } while (b === 255); }
+    const from = d - off;
+    if (off === 0 || from < 0 || d + len > size) throw new Error("LZ4");
+    if (off >= len) dst.copyWithin(d, from, from + len);
+    else for (let i = 0; i < len; i++) dst[d + i] = dst[from + i];   // überlappend: byteweise
+    d += len;
+  }
+  if (d !== size) throw new Error("LZ4");
+  return dst;
+}
+
+/** Byte-Shuffling umkehren: [alle 1. Bytes][alle 2. Bytes]… -> Werte hintereinander. */
+function xisfUnshuffle(data, item) {
+  const n = Math.floor(data.length / item), out = new Uint8Array(data.length);
+  for (let j = 0; j < item; j++) {
+    const off = j * n;
+    for (let i = 0; i < n; i++) out[i * item + j] = data[off + i];
+  }
+  out.set(data.subarray(n * item), n * item);   // ein Rest bleibt unverändert
+  return out;
+}
+
+/** Datenblock entpacken: attr = compression-Attribut, sub = subblocks-Attribut (oder null). */
+function xisfDecompress(data, attr, sub) {
+  const part = String(attr).split(":");
+  const sh = part[0].endsWith("+sh"), codec = sh ? part[0].slice(0, -3) : part[0];
+  const usize = parseInt(part[1], 10), item = sh ? parseInt(part[2], 10) : 0;
+  if (!["zlib", "lz4", "lz4hc", "zstd"].includes(codec) || !(usize >= 0) || (sh && !(item > 0))) throw new Error(t("xisfCodec", part[0]));
+  const one = (src, u) => (codec === "zlib" ? pako.inflate(src) : codec === "zstd" ? fzstd.decompress(src) : lz4Block(src, u));
+  const blocks = sub ? String(sub).split(":").map((p) => p.split(",").map((x) => parseInt(x, 10))) : [[data.length, usize]];
+  const out = new Uint8Array(usize);
+  let s = 0, d = 0;
+  for (const [c, u] of blocks) {
+    if (!(c > 0) || !(u > 0) || s + c > data.length || d + u > usize) throw new Error(t("xisfBroken"));
+    const src = data.subarray(s, s + c);
+    // Teilblöcke gleicher Länge dürfen unkomprimiert abgelegt sein. Bei LZ4 gilt
+    // das immer (das Format hat keine Prüfsumme), sonst entscheidet der Versuch
+    let piece = null;
+    if (!(c === u && codec.startsWith("lz4"))) {
+      try { piece = one(src, u); } catch (e) { piece = null; }
+      if (piece && piece.length !== u) piece = null;
+    }
+    if (!piece) { if (c !== u) throw new Error(t("xisfBroken")); piece = src; }
+    out.set(piece, d);
+    s += c; d += u;
+  }
+  if (d !== usize) throw new Error(t("xisfBroken"));
+  return sh ? xisfUnshuffle(out, item) : out;
+}
+
+/** Länge des XML-Kopfs aus den ersten 16 Byte; wirft bei fremden Dateien. */
+function xisfHeaderLength(first) {
+  if (first.length < 16 || new TextDecoder("ascii").decode(first.subarray(0, 8)) !== "XISF0100") throw new Error(t("xisfBad"));
+  const len = new DataView(first.buffer, first.byteOffset, 16).getUint32(8, true);
+  if (!(len > 0)) throw new Error(t("xisfBad"));
+  return len;
+}
+
+/**
+ * XML-Kopf lesen. bytes = Dateianfang mit dem ganzen Kopf.
+ * @returns {{image: Element, h: object, width: number, height: number, channels: number}}
+ *   h = Kopfdaten wie aus einem FITS-Header (Schlüssel -> Text), ergänzt um
+ *   NAXIS1/NAXIS2 und, wo die FITS-Schlüsselwörter fehlen, um Ort und Optik
+ *   aus den XISF-Eigenschaften
+ */
+function xisfParseHeader(bytes) {
+  const len = xisfHeaderLength(bytes);
+  if (16 + len > bytes.length) throw new Error(t("xisfBroken"));
+  const doc = new DOMParser().parseFromString(new TextDecoder("utf-8").decode(bytes.subarray(16, 16 + len)), "application/xml");
+  const image = doc.getElementsByTagName("Image")[0];
+  if (doc.getElementsByTagName("parsererror").length || !image) throw new Error(t("xisfBad"));
+  const geo = (image.getAttribute("geometry") || "").split(":").map((x) => parseInt(x, 10));
+  if (geo.length !== 3 || !geo.every((x) => x > 0)) throw new Error(t("xisfFormat", image.getAttribute("geometry") || "?"));
+  const h = {};
+  for (const k of image.getElementsByTagName("FITSKeyword")) {
+    const name = (k.getAttribute("name") || "").trim().toUpperCase();
+    let v = (k.getAttribute("value") || "").trim();
+    if (v.startsWith("'")) v = v.slice(1, v.lastIndexOf("'") > 0 ? v.lastIndexOf("'") : undefined).trim();
+    if (name && name !== "HISTORY" && name !== "COMMENT") h[name] = v;
+  }
+  const prop = {};
+  for (const p of image.getElementsByTagName("Property")) prop[p.getAttribute("id")] = p.getAttribute("value");
+  const fill = (key, id, mul) => {
+    const v = parseFloat(prop[id]);
+    if (h[key] === undefined && isFinite(v)) h[key] = String(v * (mul || 1));
+  };
+  fill("RA", "Observation:Center:RA"); fill("DEC", "Observation:Center:Dec");
+  fill("FOCALLEN", "Instrument:Telescope:FocalLength", 1000);     // Meter -> Millimeter
+  fill("XPIXSZ", "Instrument:Sensor:XPixelSize");
+  if (h.OBJECT === undefined && prop["Observation:Object:Name"]) h.OBJECT = prop["Observation:Object:Name"];
+  h.NAXIS1 = String(geo[0]); h.NAXIS2 = String(geo[1]);
+  return { image, h, width: geo[0], height: geo[1], channels: geo[2] };
+}
+
+/**
+ * XISF-Bild dekodieren: UInt8/16/32, Float32/64, Grau oder RGB, planar oder
+ * verschachtelt, beide Byte-Reihenfolgen, alle Standard-Kompressionen. Eine
+ * Lösung (ältere PixInsight-Versionen schrieben WCS-Schlüsselwörter) oder der
+ * Ort für das eigene Plate-Solving werden mitgeliefert.
+ */
+function decodeXisf(buf, fileName) {
+  const bytes = new Uint8Array(buf);
+  const { image, h, width: w, height: hgt, channels } = xisfParseHeader(bytes);
+  const fmt = image.getAttribute("sampleFormat") || "";
+  const size = { UInt8: 1, UInt16: 2, UInt32: 4, Float32: 4, Float64: 8 }[fmt];
+  if (!size) throw new Error(t("xisfFormat", fmt || "?"));
+  const loc = (image.getAttribute("location") || "").split(":");
+  if (loc[0] !== "attachment") throw new Error(t("xisfFormat", loc[0] || "?"));
+  const pos = parseInt(loc[1], 10), blen = parseInt(loc[2], 10);
+  if (!(pos > 0) || !(blen > 0) || pos + blen > bytes.length) throw new Error(t("xisfBroken"));
+  let raw = bytes.subarray(pos, pos + blen);
+  const comp = image.getAttribute("compression");
+  if (comp) raw = xisfDecompress(raw, comp, image.getAttribute("subblocks"));
+  const plane = w * hgt, total = plane * channels;
+  if (raw.length < total * size) throw new Error(t("xisfBroken"));
+  // Farbbild nur bei RGB mit drei Kanälen; weitere Kanäle (Alpha) bleiben außen vor
+  const planes = (image.getAttribute("colorSpace") || "Gray") === "RGB" && channels >= 3 ? 3 : 1;
+  const interleaved = (image.getAttribute("pixelStorage") || "Planar").toLowerCase() === "normal";
+  const big = (image.getAttribute("byteOrder") || "little").toLowerCase() === "big";
+  let get, arr = null;
+  if (big && size > 1) {
+    const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    get = { UInt16: (i) => dv.getUint16(i * 2), UInt32: (i) => dv.getUint32(i * 4), Float32: (i) => dv.getFloat32(i * 4), Float64: (i) => dv.getFloat64(i * 8) }[fmt];
+  } else {
+    // typisierte Sicht braucht eine ausgerichtete Startposition
+    if (raw.byteOffset % size) raw = raw.slice();
+    const Ctor = { UInt8: Uint8Array, UInt16: Uint16Array, UInt32: Uint32Array, Float32: Float32Array, Float64: Float64Array }[fmt];
+    arr = new Ctor(raw.buffer, raw.byteOffset, total);
+    get = (i) => arr[i];
+  }
+  const n = plane * planes;
+  let vals;
+  if (arr && fmt === "Float32" && !interleaved) {
+    vals = arr.subarray(0, n);                 // der häufigste Fall: ohne Kopie (spart bei großen Bildern Hunderte MB)
+  } else {
+    vals = new Float32Array(n);
+    if (interleaved) {
+      for (let c = 0; c < planes; c++) for (let i = 0; i < plane; i++) vals[c * plane + i] = get(i * channels + c);
+    } else {
+      for (let i = 0; i < n; i++) vals[i] = get(i);
+    }
+  }
+  // Normierung wie bei FITS: gemeinsame Skala über alle Kanäle, Perzentile statt Extremwerte
+  const stride = Math.max(1, Math.floor(n / 1e6));
+  const sample = [];
+  for (let i = 0; i < n; i += stride) if (isFinite(vals[i])) sample.push(vals[i]);
+  sample.sort((a, b) => a - b);
+  const lo = sample.length ? sample[Math.floor((sample.length - 1) * 0.0002)] : 0;
+  const hi = sample.length ? sample[Math.floor((sample.length - 1) * 0.9998)] : 1;
+  const range = Math.max(1e-9, hi - lo);
+  const rgba = new Uint8ClampedArray(plane * 4);
+  for (let i = 0, d = 0; i < plane; i++, d += 4) {
+    rgba[d] = ((vals[i] - lo) / range) * 255;
+    if (planes === 3) {
+      rgba[d + 1] = ((vals[i + plane] - lo) / range) * 255;
+      rgba[d + 2] = ((vals[i + 2 * plane] - lo) / range) * 255;
+    } else {
+      rgba[d + 1] = rgba[d + 2] = rgba[d];
+    }
+    rgba[d + 3] = 255;
+  }
+  const c = document.createElement("canvas");
+  c.width = w; c.height = hgt;
+  c.getContext("2d").putImageData(new ImageData(rgba, w, hgt), 0, 0);
+  let wcs = null;
+  try { wcs = wcsFromHeader(h); } catch { /* keine Lösung in den Schlüsselwörtern */ }
+  return { canvas: c, width: w, height: hgt, name: fileName, wcs, hint: wcs ? null : psHintFromHeader(h), object: psObjectFromHeader(h), vals, planes };
 }
 
 async function decodeFile(file) {
   const name = file.name.toLowerCase();
   if (/\.(fits?|fts)$/.test(name)) {
     return decodeFits(await file.arrayBuffer(), file.name);
+  }
+  if (name.endsWith(".xisf")) {
+    const img = decodeXisf(await file.arrayBuffer(), file.name);
+    delete img.vals; delete img.planes;       // nur für Prüfungen, im Betrieb Speicher sparen
+    return img;
   }
   if (name.endsWith(".tif") || name.endsWith(".tiff")) {
     const buf = await file.arrayBuffer();
@@ -3720,57 +3919,183 @@ function buildStarBuffer() {
 // ------------------------------------------------- Echte Tiefen (WCS + Gaia)
 
 /**
- * Liest die Plate-Solve-Lösung (WCS) aus einem FITS-Header: CRVAL/CRPIX/CD-
- * Matrix einer TAN-Projektion. Es werden nur die ersten Header-Blöcke gelesen,
- * das Bild selbst bleibt unangetastet (funktioniert daher auch mit großen
- * FITS-Dateien und mit reinen .wcs-Headerdateien von astrometry.net).
+ * Kopfdaten (Schlüssel -> Text) aus einem Stück Header lesen. Zwei Formen:
+ * - FITS: Karten zu je 80 Zeichen ohne Zeilenumbruch (so schreiben FITS-
+ *   Dateien und die .wcs-Dateien von astrometry.net)
+ * - Text: eine Karte je Zeile (so schreibt ASTAP seine .wcs- und .ini-Datei)
+ * h kann über mehrere Aufrufe weitergefüllt werden (lange Header in Stücken).
+ * @returns {{h: object, end: number}} end = Zeichenposition hinter der END-
+ *   Karte, -1 wenn sie im Stück nicht vorkommt (nur FITS-Form)
  */
-function parseWcsHeader(bytes) {
+function parseHeaderCards(bytes, h = {}) {
   const text = new TextDecoder("ascii").decode(bytes);
-  const h = {};
+  const value = (raw) => {
+    let v = raw.trim();
+    if (v.startsWith("'")) {
+      // Zeichenkette: bis zum schließenden Hochkomma ('' steht für ein Hochkomma im Text)
+      let out = "", i = 1;
+      for (; i < v.length; i++) {
+        if (v[i] === "'") { if (v[i + 1] === "'") { out += "'"; i++; } else break; }
+        else out += v[i];
+      }
+      return out.trim();
+    }
+    return v.split("/")[0].trim();
+  };
+  if (wcsIsTextHeader(bytes)) {
+    for (const line of text.split(/\r\n|\r|\n/)) {
+      const m = /^\s*([A-Za-z0-9_-]{1,8})\s*=(.*)$/.exec(line);
+      if (m) h[m[1].toUpperCase()] = value(m[2]);
+    }
+    return { h, end: -1 };
+  }
   for (let off = 0; off + 80 <= text.length; off += 80) {
     const card = text.slice(off, off + 80);
     const key = card.slice(0, 8).trim();
-    if (key === "END") break;
+    if (key === "END") return { h, end: off + 80 };
     if (card[8] !== "=") continue;
-    let val = card.slice(10).split("/")[0].trim();
-    if (val.startsWith("'")) val = val.slice(1, val.lastIndexOf("'")).trim();
-    h[key] = val;
+    h[key] = value(card.slice(9));
   }
-  const num = (k) => (h[k] !== undefined ? parseFloat(h[k]) : undefined);
-  const ctype = (h.CTYPE1 || "").toUpperCase();
-  if (h.CTYPE1 !== undefined && !ctype.includes("TAN")) {
-    throw new Error("CTYPE " + h.CTYPE1);
+  return { h, end: -1 };
+}
+
+/** Textform? Druckbarer Text mit einem Zeilenumbruch in den ersten Zeichen. */
+function wcsIsTextHeader(bytes) {
+  const n = Math.min(bytes.length, 240);
+  let nl = false;
+  for (let i = 0; i < n; i++) {
+    const c = bytes[i];
+    if (c === 10 || c === 13) nl = true;
+    else if (c !== 9 && (c < 32 || c > 126)) return false;
   }
-  const crval1 = num("CRVAL1"), crval2 = num("CRVAL2");
+  return nl;
+}
+
+/** Zahl aus einer Header-Karte; FITS erlaubt auch den Exponenten "D" (1.5D-04). */
+function wcsNum(s) {
+  if (s === undefined || s === null) return undefined;
+  const v = String(s).trim();
+  if (/^[+-]?(\d+\.?\d*|\.\d+)[dD][+-]?\d+$/.test(v)) return parseFloat(v.replace(/[dD]/, "E"));
+  return parseFloat(v);
+}
+
+function wcsError(kind, detail) {
+  return Object.assign(new Error("WCS " + kind + (detail ? " " + detail : "")), { kind, detail });
+}
+
+/**
+ * Plate-Solve-Lösung aus gelesenen Kopfdaten: CRVAL/CRPIX und die CD-Matrix
+ * einer TAN-Projektion (auch TAN-SIP; die Verzeichnungs-Terme bleiben
+ * unberücksichtigt). Wirft einen Fehler mit kind:
+ *   "nosol" - die Kopfdaten enthalten keine Lösung
+ *   "proj"  - Lösung in einer anderen Projektion (detail = z. B. "STG")
+ */
+function wcsFromHeader(h) {
+  const num = (k) => wcsNum(h[k]);
+  const ct1 = (h.CTYPE1 || "").toUpperCase(), ct2 = (h.CTYPE2 || "").toUpperCase();
+  const celestial = /^(RA--|DEC-)/.test(ct1);
+  if (ct1 && celestial && !ct1.includes("TAN")) throw wcsError("proj", ct1.slice(5, 8) || ct1);
+  if (ct1 && !celestial && /^(GLON|GLAT|ELON|ELAT)/.test(ct1)) throw wcsError("proj", ct1);
+  let crval1 = num("CRVAL1"), crval2 = num("CRVAL2");
   const crpix1 = num("CRPIX1"), crpix2 = num("CRPIX2");
-  if ([crval1, crval2, crpix1, crpix2].some((v) => v === undefined || isNaN(v))) {
-    throw new Error("no WCS");
-  }
-  // CD-Matrix direkt, oder aus PC-Matrix/CDELT(+CROTA2) zusammensetzen
-  let cd11 = num("CD1_1"), cd12 = num("CD1_2"), cd21 = num("CD2_1"), cd22 = num("CD2_2");
-  if (cd11 === undefined) {
+  if ([crval1, crval2, crpix1, crpix2].some((v) => v === undefined || isNaN(v))) throw wcsError("nosol");
+  // CD-Matrix direkt, oder aus PC-Matrix/CDELT bzw. CDELT + CROTA zusammensetzen
+  const cdKeys = ["CD1_1", "CD1_2", "CD2_1", "CD2_2"].map(num);
+  let cd11, cd12, cd21, cd22;
+  if (cdKeys.some((v) => v !== undefined && !isNaN(v))) {
+    [cd11, cd12, cd21, cd22] = cdKeys.map((v) => (v === undefined || isNaN(v) ? 0 : v));
+  } else {
     const cdelt1 = num("CDELT1"), cdelt2 = num("CDELT2");
-    if (cdelt1 === undefined || cdelt2 === undefined) throw new Error("no CD/CDELT");
-    const pc11 = num("PC1_1"), rot = (num("CROTA2") || 0) * Math.PI / 180;
-    if (pc11 !== undefined) {
-      cd11 = cdelt1 * pc11; cd12 = cdelt1 * (num("PC1_2") || 0);
-      cd21 = cdelt2 * (num("PC2_1") || 0); cd22 = cdelt2 * (num("PC2_2") || 1);
+    if (cdelt1 === undefined || cdelt2 === undefined || isNaN(cdelt1) || isNaN(cdelt2)) throw wcsError("nosol");
+    const pc = ["PC1_1", "PC1_2", "PC2_1", "PC2_2"].map(num);
+    if (pc.some((v) => v !== undefined && !isNaN(v))) {
+      // fehlende Einträge der PC-Matrix gelten als Einheitsmatrix
+      const p = pc.map((v, i) => (v === undefined || isNaN(v) ? (i === 0 || i === 3 ? 1 : 0) : v));
+      cd11 = cdelt1 * p[0]; cd12 = cdelt1 * p[1];
+      cd21 = cdelt2 * p[2]; cd22 = cdelt2 * p[3];
     } else {
+      let rot = num("CROTA2");
+      if (rot === undefined || isNaN(rot)) rot = num("CROTA1");
+      rot = (rot === undefined || isNaN(rot) ? 0 : rot) * Math.PI / 180;
       cd11 = cdelt1 * Math.cos(rot); cd12 = -cdelt2 * Math.sin(rot);
       cd21 = cdelt1 * Math.sin(rot); cd22 = cdelt2 * Math.cos(rot);
     }
   }
-  cd12 = cd12 || 0; cd21 = cd21 || 0;
+  // Achsen vertauscht (Achse 1 = Deklination): auf RA/Dec-Reihenfolge bringen
+  if (ct1.startsWith("DEC") && ct2.startsWith("RA")) {
+    [crval1, crval2] = [crval2, crval1];
+    [cd11, cd12, cd21, cd22] = [cd21, cd22, cd11, cd12];
+  }
   const det = cd11 * cd22 - cd12 * cd21;
-  if (!det) throw new Error("singular CD");
+  if (!det || !isFinite(det)) throw wcsError("nosol");
+  // komprimierte FITS führen die Bildgröße als ZNAXIS (NAXIS beschreibt dort die Tabelle)
+  const zimg = h.ZIMAGE !== undefined || h.ZNAXIS1 !== undefined;
   return {
     crval1, crval2, crpix1, crpix2,
     cd: [cd11, cd12, cd21, cd22],
     icd: [cd22 / det, -cd12 / det, -cd21 / det, cd11 / det],
-    naxis1: num("NAXIS1") || num("IMAGEW") || 0,
-    naxis2: num("NAXIS2") || num("IMAGEH") || 0,
+    naxis1: (zimg && num("ZNAXIS1")) || num("NAXIS1") || num("IMAGEW") || 0,
+    naxis2: (zimg && num("ZNAXIS2")) || num("NAXIS2") || num("IMAGEH") || 0,
   };
+}
+
+/**
+ * Liest die Plate-Solve-Lösung (WCS) aus einem Stück Header (FITS- oder
+ * Textform). Das Bild selbst bleibt unangetastet.
+ */
+function parseWcsHeader(bytes) {
+  return wcsFromHeader(parseHeaderCards(bytes).h);
+}
+
+/**
+ * Liest die Plate-Solve-Lösung aus einer Datei: FITS (auch sehr große - es
+ * werden nur die Header gelesen, nie die Bilddaten), .wcs von astrometry.net,
+ * .wcs/.ini von ASTAP. Der Header wird bis zur END-Karte gelesen, wie lang er
+ * auch ist; trägt der erste Abschnitt keine Lösung, folgen die weiteren
+ * Abschnitte (komprimierte FITS legen Bild und Lösung in den zweiten).
+ * Fehler tragen kind: "nosol", "proj" oder "notfits".
+ */
+async function readWcsFile(file) {
+  const first = new Uint8Array(await file.slice(0, 2880).arrayBuffer());
+  if (new TextDecoder("ascii").decode(first.subarray(0, 8)) === "XISF0100") {
+    let h;
+    try {
+      h = xisfParseHeader(new Uint8Array(await file.slice(0, 16 + xisfHeaderLength(first)).arrayBuffer())).h;
+    } catch (e) { throw wcsError("notfits"); }
+    try { return wcsFromHeader(h); } catch (e) { throw Object.assign(e, { hint: e.kind === "nosol" ? psHintFromHeader(h) : null }); }
+  }
+  if (wcsIsTextHeader(first)) {
+    const h = parseHeaderCards(new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer())).h;
+    if (!Object.keys(h).length) throw wcsError("notfits");
+    try { return wcsFromHeader(h); } catch (e) { throw Object.assign(e, { hint: e.kind === "nosol" ? psHintFromHeader(h) : null }); }
+  }
+  if (new TextDecoder("ascii").decode(first.subarray(0, 9)) !== "SIMPLE  =") throw wcsError("notfits");
+  const CHUNK = 2880 * 20, MAX_HEADER = 2880 * 1500;
+  const int = (v) => { const n = parseInt(v, 10); return isFinite(n) ? n : 0; };
+  let off = 0, proj = null, hint = null;
+  for (let hdu = 0; hdu < 12 && off < file.size; hdu++) {
+    const h = {};
+    let pos = off, end = -1;
+    while (end < 0 && pos < file.size && pos - off < MAX_HEADER) {
+      const r = parseHeaderCards(new Uint8Array(await file.slice(pos, pos + CHUNK).arrayBuffer()), h);
+      if (r.end >= 0) end = pos + r.end; else pos += CHUNK;
+    }
+    try {
+      return wcsFromHeader(h);
+    } catch (e) {
+      if (e.kind === "proj") proj = proj || e;
+      // keine Lösung, aber vielleicht die Teleskop-Position: Hinweis für das eigene Plate-Solving
+      else hint = hint || psHintFromHeader(h);
+    }
+    if (end < 0) break;
+    // Datenlänge dieses Abschnitts überspringen (FITS-Standard, Blöcke zu 2880 Byte)
+    const naxis = int(h.NAXIS);
+    let n = naxis > 0 ? 1 : 0;
+    for (let i = 1; i <= naxis; i++) n *= int(h["NAXIS" + i]);
+    const dataBytes = (Math.abs(int(h.BITPIX)) / 8) * (int(h.GCOUNT) || 1) * (int(h.PCOUNT) + n);
+    off = Math.ceil(end / 2880) * 2880 + Math.ceil(dataBytes / 2880) * 2880;
+  }
+  throw proj || Object.assign(wcsError("nosol"), { hint });
 }
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -8508,7 +8833,7 @@ const CTL_DEFAULTS = new Map();
 // Regler, die nichts ueber das Bild aussagen (Ansicht, Namen, Auswahllisten)
 const CHANGE_IGNORE = new Set([
   "ctlViewSize", "ctlFps", "ctlSimpleFx", "ctlSimpleDir", "ctlSimpleDuration",
-  "ctlBandShow", "ctlSpinShow", "selMoonObj", "ctlDepthRes",
+  "ctlBandShow", "ctlSpinShow", "selMoonObj", "ctlDepthRes", "ctlAutoSolve",
 ]);
 
 function changeScope(el) {
@@ -9719,9 +10044,8 @@ $("fileWcs").addEventListener("change", async () => {
   if (!file) return;
   gaiaTransient = null;
   try {
-    // Nur die ersten Header-Blöcke lesen (reicht für die WCS-Keywords)
-    const head = new Uint8Array(await file.slice(0, 57600).arrayBuffer());
-    const wcs = parseWcsHeader(head);
+    // Nur die Header werden gelesen, nie die Bilddaten
+    const wcs = await readWcsFile(file);
     wcs._name = file.name;
     state.wcs = wcs;
     state.wcsFlip = undefined; state.wcsFit = null;
@@ -9731,10 +10055,171 @@ $("fileWcs").addEventListener("change", async () => {
     uploadStars();
   } catch (e) {
     state.wcs = null;
-    gaiaTransient = { key: "gaiaWcsErr", args: [] };
+    // dem Nutzer sagen, WAS fehlt: keine Lösung, andere Projektion oder falscher Dateityp
+    if (e && e.kind === "nosol" && e.hint) { state.solveHint = { ...e.hint, from: file.name }; psAutoFill(true); }
+    gaiaTransient = e && e.kind === "nosol" ? { key: e.hint ? "gaiaWcsNoSolHint" : "gaiaWcsNoSol", args: [] }
+      : e && e.kind === "proj" ? { key: "gaiaWcsProj", args: [e.detail || "?"] }
+      : e && e.kind === "notfits" ? { key: "gaiaWcsNotFits", args: [] }
+      : { key: "gaiaWcsErr", args: [] };
   }
   updateGaiaStatus();
   $("fileWcs").value = "";
+});
+
+// ------------------------------------------------- Plate-Solving in der App
+// Löst das geladene Bild selbst (platesolve.js): Ort aus der Eingabe (Name
+// oder Koordinaten) oder aus dem FITS-Kopf, Sterne aus dem Sternpuffer. Das
+// Ergebnis ist eine WCS wie aus einer geladenen Datei.
+state.solveHint = null;   // { ra, dec, fieldH?, from } aus einem FITS-Kopf ohne Lösung
+state.solveObject = null; // Objektname aus dem Kopf (OBJECT): zweite Wahl, wenn kein Ort dasteht
+state.solveFill = "";     // was zuletzt automatisch ins Objektfeld eingetragen wurde
+state.slotSeq = { starless: 0, stars: 0 };   // laufende Nummer des letzten Ladens je Bildplatz
+state.wcsFrom = null;     // { wcs, slot, seq }: Lösung aus einem Dateikopf oder selbst gelöst
+state.solving = false;
+state.autoSolve = false;  // Haken "nach dem Laden automatisch lösen" (je Browser gemerkt)
+
+// Das Objektfeld gibt es zweimal: im Daten-Tab und, bei gesetztem Haken, im
+// Abschnitt "Bilder laden". Beide zeigen immer denselben Inhalt
+const PS_FIELDS = ["psName", "psNameLoad"];
+function psNameSet(v) { for (const id of PS_FIELDS) $(id).value = v; }
+
+/** Platzhalter der Eingabefelder: sagt, wenn schon ein Ort aus einer Datei vorliegt. */
+function psHintUi() {
+  for (const id of PS_FIELDS) $(id).placeholder = state.solveHint ? t("psHintPh", state.solveHint.from) : t("psNamePh");
+}
+
+/**
+ * Trägt den Ort aus dem Dateikopf ins Objektfeld ein (oder, ohne Ort, den
+ * Objektnamen aus dem Kopf). Eine Datei mit Ort überschreibt das Feld (force),
+ * sonst weicht nur ein früherer automatischer Eintrag - was der Nutzer selbst
+ * getippt hat, bleibt stehen.
+ */
+function psAutoFill(force) {
+  const fill = state.solveHint ? psFormatCoords(state.solveHint.ra, state.solveHint.dec) : state.solveObject || "";
+  const cur = $("psName").value.trim();
+  if (force || !cur || cur === state.solveFill) psNameSet(fill);
+  state.solveFill = fill;
+  psHintUi();
+}
+
+/** Gilt die vorhandene Lösung für die geladenen Bilder? Von Hand geladene, aus Projekt oder Demo: immer. */
+function wcsIsCurrent() {
+  const f = state.wcsFrom;
+  if (!state.wcs) return false;
+  if (!f || f.wcs !== state.wcs) return true;
+  // aus einem Dateikopf oder selbst gelöst: nur solange genau diese Datei noch geladen ist
+  return state.slotSeq[f.slot] === f.seq;
+}
+
+// Statuszeile unter dem Haken im Abschnitt "Bilder laden": dieselben Meldungen wie im Daten-Tab
+const PS_ERRORS = new Set(["psNeedStars", "psNoMatch", "psNoName", "psNameDown", "psDown", "autoSolveFewStars"]);
+let autoSolveMsg = null;
+function autoSolveSay(key, args) {
+  autoSolveMsg = key ? { key, args: args || [] } : null;
+  autoSolveRender();
+}
+function autoSolveRender() {
+  $("autoSolveBox").hidden = !state.autoSolve;
+  const el = $("autoSolveStatus");
+  el.hidden = !autoSolveMsg;
+  el.textContent = autoSolveMsg ? t(autoSolveMsg.key, ...autoSolveMsg.args) : "";
+  el.classList.toggle("error", !!autoSolveMsg && PS_ERRORS.has(autoSolveMsg.key));
+}
+I18N.onChange.push(autoSolveRender);
+
+async function solveImage() {
+  const say = (key, ...args) => { gaiaTransient = { key, args }; updateGaiaStatus(); autoSolveSay(key, args); };
+  if (state.solving) return;
+  if (!state.stars || !(state.maskStarCount >= 8)) { say("psNeedStars"); return; }
+  const text = $("psName").value.trim();
+  if (!text && !state.solveHint) { say("psNeedName"); return; }
+  // steht der automatisch eingetragene Ort unverändert im Feld, gilt der genaue Wert aus der Datei
+  const fromFile = !!state.solveHint && (!text || text === state.solveFill);
+  const src = state.stars, seq = state.slotSeq.stars, seqStarless = state.slotSeq.starless;
+  state.solving = true;
+  for (const id of ["btnSolve", "btnSolveLoad"]) $(id).disabled = true;
+  let label = text;
+  try {
+    let hint;
+    if (!fromFile) {
+      say("psLookup", text);
+      const pos = await psResolve(text);
+      // der Maßstab aus einem FITS-Kopf gilt auch dann, wenn der Ort getippt wurde
+      hint = { ra: pos.ra, dec: pos.dec, fieldH: state.solveHint ? state.solveHint.fieldH : undefined };
+      label = pos.label || text;
+    } else {
+      hint = state.solveHint;
+      label = state.solveHint.from;
+    }
+    const f = state.maskStarFloats, n = Math.min(state.maskStarCount, 1500), stars = new Array(n);
+    for (let i = 0; i < n; i++) stars[i] = [f[i * 7], f[i * 7 + 1]];
+    const mirrored = (flag) => !!flag && !state.flipOnlyStarless;
+    const wcs = await psSolve({
+      stars, aspect: state.stars.width / state.stars.height, width: state.stars.width, height: state.stars.height,
+      hint, fetchStars: psFetchStars, flipH: mirrored(state.flipH), flipV: mirrored(state.flipV),
+      onStage: (fieldH) => say("psSolving", fieldH),
+    });
+    // inzwischen wurde eine andere Sternmaske geladen: das Ergebnis gehört nicht mehr dazu
+    if (state.stars !== src) return;
+    if (!wcs) { say("psNoMatch", label); return; }
+    wcs._name = "AstroFly: " + label;
+    state.wcs = wcs;
+    state.wcsFrom = { wcs, slot: "stars", seq };
+    state.wcsFlip = undefined; state.wcsFit = null;
+    state.gaiaCatalog = null;
+    state.gaiaDepth = null; state.gaiaInfo = null; state.gaiaColorRGB = null; state.gaiaPM = null;
+    reprojectLabels();
+    uploadStars();
+    say("psSolved", wcs.solver.fieldW, wcs.solver.fieldH, wcs.solver.arcsecPerPx, wcs.solver.matched);
+  } catch (e) {
+    console.error(e);
+    if (e && e.kind === "noname") say("psNoName", text);
+    else if (e && e.kind === "namedown") say("psNameDown", text);
+    else say("psDown");
+  } finally {
+    state.solving = false;
+    for (const id of ["btnSolve", "btnSolveLoad"]) $(id).disabled = false;
+    // währenddessen wurde ein Bild geladen: für den neuen Stand von vorn
+    if (state.autoSolve && (state.stars !== src || state.slotSeq.stars !== seq || state.slotSeq.starless !== seqStarless)) autoSolve();
+    else if (state.stars !== src) solveImage();
+  }
+}
+
+/**
+ * Haken "nach dem Laden automatisch lösen": läuft nach jedem Laden durch den
+ * Nutzer. Zuerst zählt der Ort aus dem Dateikopf (RA/Dec), dann der Eintrag
+ * im Objektfeld. Fehlt beides, wird nach dem Objekt gefragt. Eine Lösung, die
+ * zu den geladenen Dateien gehört, bleibt unangetastet.
+ */
+async function autoSolve() {
+  if (!state.autoSolve || state.solving) return;
+  if (state.moonMode || !(state.starless || state.stars)) { autoSolveSay(null); return; }
+  if (wcsIsCurrent()) { autoSolveSay("autoSolveHave", [state.wcs._name || "WCS"]); return; }
+  if (!state.stars) { autoSolveSay("autoSolveWaitMask"); return; }
+  if (!(state.maskStarCount >= 8)) { autoSolveSay("autoSolveFewStars", [state.maskStarCount]); return; }
+  if (!state.solveHint && !$("psName").value.trim()) {
+    autoSolveSay("autoSolveNeedName");
+    $("psNameLoad").focus({ preventScroll: true });
+    return;
+  }
+  await solveImage();
+}
+
+for (const id of ["btnSolve", "btnSolveLoad"]) $(id).addEventListener("click", solveImage);
+for (const id of PS_FIELDS) {
+  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); solveImage(); } });
+  $(id).addEventListener("input", () => { for (const other of PS_FIELDS) if (other !== id) $(other).value = $(id).value; });
+}
+I18N.onChange.push(psHintUi);
+
+try { state.autoSolve = localStorage.getItem("astrofly-autosolve") === "1"; } catch { /* privates Fenster */ }
+$("ctlAutoSolve").checked = state.autoSolve;
+autoSolveRender();
+$("ctlAutoSolve").addEventListener("change", () => {
+  state.autoSolve = $("ctlAutoSolve").checked;
+  try { localStorage.setItem("astrofly-autosolve", state.autoSolve ? "1" : "0"); } catch { /* privates Fenster */ }
+  autoSolveSay(null);
+  autoSolve();
 });
 
 $("btnGaia").addEventListener("click", async () => {
@@ -10104,8 +10589,13 @@ async function loadCombined(file) {
     await new Promise((r) => setTimeout(r));
     const fStarless = await canvasToFile(res.starless.canvas, res.starless.name);
     const fStars = await canvasToFile(res.stars_.canvas, res.stars_.name);
+    // Lösung oder Teleskop-Position aus dem FITS-Kopf des Ausgangsbilds mitnehmen
+    if (img.wcs) res.starless.wcs = img.wcs;
     await loadFile("starless", fStarless, res.starless);
     await loadFile("stars", fStars, res.stars_);
+    if (img.hint) state.solveHint = { ...img.hint, from: file.name };
+    if (img.object) state.solveObject = img.object;
+    psAutoFill(!!img.hint);
     $("nameCombined").removeAttribute("data-i18n");
     $("nameCombined").textContent = `${file.name} (${img.width}×${img.height})`;
     $("dropCombined").classList.add("loaded");
@@ -10175,11 +10665,20 @@ async function loadFile(which, file, preDecoded) {
       $("dropStars").classList.add("loaded");
       processStarMask();
     }
+    // Ort (und Maßstab) aus dem FITS-Kopf merken; ein neues Bild ohne Kopf macht ihn ungültig
+    const slot = which === "starless" ? "starless" : "stars";
+    state.slotSeq[slot] = Math.max(state.slotSeq.starless, state.slotSeq.stars) + 1;
+    if (img.hint) state.solveHint = { ...img.hint, from: file.name };
+    else if (which === "starless") state.solveHint = null;
+    if (img.object) state.solveObject = img.object;
+    else if (which === "starless") state.solveObject = null;
+    psAutoFill(!!img.hint);
     // Plate-Solve-Lösung aus dem FITS-Header direkt übernehmen - der
     // separate WCS-Upload im Wissenschafts-Tab entfällt dann
     if (img.wcs) {
       img.wcs._name = file.name;
       state.wcs = img.wcs;
+      state.wcsFrom = { wcs: img.wcs, slot, seq: state.slotSeq[slot] };
       state.wcsFlip = undefined; state.wcsFit = null;
       state.gaiaCatalog = null;
       state.gaiaDepth = null; state.gaiaInfo = null; state.gaiaColorRGB = null; state.gaiaPM = null;
@@ -10470,7 +10969,7 @@ function captureControls() {
   const out = {};
   for (const el of document.querySelectorAll("#panel input[id], #panel select[id]")) {
     if (el.type === "file") continue;
-    if (el.id === "projName" || el.id === "userPresetName") continue;
+    if (el.id === "projName" || el.id === "userPresetName" || el.id === "ctlAutoSolve" || el.id === "psNameLoad") continue;
     if (el.closest("#wpList") || el.closest("#easeEditor")) continue;
     out[el.id] = el.type === "checkbox" ? el.checked : el.value;
   }
@@ -10545,6 +11044,7 @@ async function saveProject() {
     projStatus(t("projSaved", name));
     $("projName").value = "";
     rebuildProjectList();
+    moveUpdate(false);
   } catch (err) {
     console.error(err);
     projStatus(t("projSaveErr", err && err.name === "QuotaExceededError" ? t("projQuota") : (err.message || "")), true);
@@ -10648,6 +11148,7 @@ async function deleteProject(id) {
     tx.onerror = () => reject(tx.error);
   });
   rebuildProjectList();
+  moveUpdate(false);
 }
 
 async function rebuildProjectList() {
@@ -10689,7 +11190,17 @@ async function rebuildProjectList() {
       bDel.textContent = t("projDeleteSure");
       setTimeout(() => { bDel.dataset.arm = ""; bDel.textContent = "\u2715"; }, 3000);
     });
+    const bFile = document.createElement("button");
+    bFile.className = "secondary";
+    bFile.textContent = t("projExportBtn");
+    bFile.title = t("projExportTitle");
+    bFile.addEventListener("click", async () => {
+      projStatus(t("projBackupBusy"));
+      const r = await backupSave([m.id]);
+      projStatus(r.msg, !r.ok);
+    });
     row.appendChild(bLoad);
+    row.appendChild(bFile);
     row.appendChild(bDel);
     info.appendChild(nm);
     info.appendChild(dt);
@@ -10704,6 +11215,410 @@ async function rebuildProjectList() {
 $("btnProjSave").addEventListener("click", saveProject);
 rebuildProjectList();
 I18N.onChange.push(rebuildProjectList);
+
+// ------------------------------------------------- Sicherungsdatei (.astrofly)
+// Projekte und eigene Presets liegen im Browser und haengen an der Adresse
+// der Seite. Die Sicherungsdatei traegt sie in einen anderen Browser, auf
+// ein anderes Geraet oder zu einer neuen Adresse von AstroFly. Aufbau:
+//   16 Byte  Kennung "ASTROFLY-BACKUP\n"
+//    4 Byte  Laenge des Verzeichnisses (uint32, little endian)
+//   Verzeichnis als JSON (UTF-8)
+//   Binaerteile hintereinander (Bilddateien, Zahlenfelder)
+// Im Verzeichnis stehen Bilddateien und Zahlenfelder nur als Verweis auf
+// ihren Binaerteil: kein Base64, und grosse Bilder muessen weder beim
+// Schreiben noch beim Lesen komplett im Arbeitsspeicher liegen.
+// Die Datei verlaesst den Rechner nur, wenn der Nutzer sie selbst weitergibt.
+const BACKUP_MAGIC = "ASTROFLY-BACKUP\n";
+const BACKUP_VERSION = 1;
+const BACKUP_HEAD = 20;
+const BACKUP_TYPED = { Float32Array, Float64Array, Int8Array, Uint8Array, Uint8ClampedArray,
+  Int16Array, Uint16Array, Int32Array, Uint32Array };
+
+/** Wert -> JSON-faehige Form; Dateien und Zahlenfelder wandern nach parts. */
+function backupPack(v, parts) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : { $num: String(v) };
+  if (v === null || typeof v !== "object") return v;
+  if (v instanceof Blob) {
+    parts.push(v);
+    const o = { $file: parts.length - 1, type: v.type || "" };
+    if (typeof v.name === "string") { o.name = v.name; o.lastModified = v.lastModified || 0; }
+    return o;
+  }
+  if (ArrayBuffer.isView(v)) {
+    const ctor = v.constructor.name;
+    if (!BACKUP_TYPED[ctor]) throw new Error("unsupported data type " + ctor);
+    parts.push(new Blob([v]));
+    return { $ta: parts.length - 1, ctor };
+  }
+  if (v instanceof ArrayBuffer) { parts.push(new Blob([v])); return { $ab: parts.length - 1 }; }
+  if (v instanceof Date) return { $date: v.getTime() };
+  if (v instanceof Map) return { $map: [...v].map(([k, x]) => [backupPack(k, parts), backupPack(x, parts)]) };
+  if (v instanceof Set) return { $set: [...v].map((x) => backupPack(x, parts)) };
+  if (Array.isArray(v)) return v.map((x) => backupPack(x, parts));
+  const out = {};
+  let esc = false;
+  for (const [k, x] of Object.entries(v)) {
+    if (k[0] === "$") esc = true;
+    out[k] = backupPack(x, parts);
+  }
+  // eigene Schluessel mit "$" duerfen nie mit den Verweisen verwechselt werden
+  return esc ? { $obj: out } : out;
+}
+
+/** Umkehrung von backupPack; src.part(i, type) liefert den Binaerteil i. */
+async function backupUnpack(v, src) {
+  if (v === null || typeof v !== "object") return v;
+  const sub = (x) => (x === null || typeof x !== "object" ? x : backupUnpack(x, src));
+  if (Array.isArray(v)) {
+    const out = new Array(v.length);
+    for (let i = 0; i < v.length; i++) out[i] = await sub(v[i]);
+    return out;
+  }
+  const plain = async (o) => {
+    const out = {};
+    for (const [k, x] of Object.entries(o)) {
+      if (k === "__proto__") continue;
+      out[k] = await sub(x);
+    }
+    return out;
+  };
+  if ("$obj" in v) return plain(v.$obj || {});
+  if ("$num" in v) return Number(v.$num);
+  if ("$date" in v) return new Date(v.$date);
+  if ("$file" in v) {
+    const blob = src.part(v.$file, typeof v.type === "string" ? v.type : "");
+    if (typeof v.name !== "string") return blob;
+    return new File([blob], v.name, { type: blob.type, lastModified: v.lastModified || Date.now() });
+  }
+  if ("$ta" in v) {
+    const Ctor = Object.prototype.hasOwnProperty.call(BACKUP_TYPED, v.ctor) ? BACKUP_TYPED[v.ctor] : null;
+    if (!Ctor) throw new Error("unknown data type");
+    return new Ctor(await src.part(v.$ta, "").arrayBuffer());
+  }
+  if ("$ab" in v) return src.part(v.$ab, "").arrayBuffer();
+  if ("$map" in v) {
+    const m = new Map();
+    for (const [k, x] of v.$map) m.set(await sub(k), await sub(x));
+    return m;
+  }
+  if ("$set" in v) {
+    const s = new Set();
+    for (const x of v.$set) s.add(await sub(x));
+    return s;
+  }
+  return plain(v);
+}
+
+/**
+ * Baut die Sicherungsdatei. opts.ids: nur diese Projekte (sonst alle),
+ * opts.presets: eigene Presets mitnehmen.
+ * @returns {Promise<{blob: Blob, projects: number, presets: number, name: string}>}
+ */
+async function backupBuild(opts = {}) {
+  let metas = [], datas = [], keys = [];
+  try {
+    const db = await projectDb();
+    const tx = db.transaction(["meta", "data"]);
+    [metas, datas, keys] = await Promise.all([
+      idbReq(tx.objectStore("meta").getAll()),
+      idbReq(tx.objectStore("data").getAll()),
+      idbReq(tx.objectStore("data").getAllKeys()),
+    ]);
+  } catch (err) {
+    // ohne IndexedDB (z. B. Privatmodus) gibt es keine Projekte - Presets gehen trotzdem
+    if (opts.ids) throw err;
+  }
+  const dataById = new Map(keys.map((k, i) => [k, datas[i]]));
+  if (opts.ids) metas = metas.filter((m) => opts.ids.includes(m.id));
+  metas.sort((a, b) => a.date - b.date);
+  const parts = [];
+  const projects = [];
+  for (const m of metas) {
+    const d = dataById.get(m.id);
+    if (!d) continue;
+    const { id, ...meta } = m;   // die Id vergibt der Zielbrowser neu
+    projects.push({ meta: backupPack(meta, parts), data: backupPack(d, parts) });
+  }
+  const presets = opts.presets ? userPresets() : null;
+  const ver = /[?&]v=([^&]+)/.exec((document.querySelector('script[src*="app.js"]') || {}).src || "");
+  const manifest = {
+    format: "astrofly-backup",
+    version: BACKUP_VERSION,
+    created: new Date().toISOString(),
+    app: ver ? ver[1] : "",
+    projects,
+    presets,
+    parts: parts.map((p) => p.size),
+  };
+  const json = new TextEncoder().encode(JSON.stringify(manifest));
+  const head = new Uint8Array(BACKUP_HEAD);
+  head.set(new TextEncoder().encode(BACKUP_MAGIC));
+  new DataView(head.buffer).setUint32(16, json.length, true);
+  return {
+    blob: new Blob([head, json, ...parts], { type: "application/octet-stream" }),
+    projects: projects.length,
+    presets: presets ? Object.keys(presets).length : 0,
+    name: metas.length ? metas[metas.length - 1].name : "",
+  };
+}
+
+/** Prueft Kennung, Verzeichnis und Laenge einer Sicherungsdatei. */
+async function backupOpen(file) {
+  const bad = (key) => Object.assign(new Error(key), { i18n: key });
+  if (file.size < BACKUP_HEAD) throw bad("projImportBad");
+  const head = new Uint8Array(await file.slice(0, BACKUP_HEAD).arrayBuffer());
+  if (new TextDecoder().decode(head.subarray(0, 16)) !== BACKUP_MAGIC) throw bad("projImportBad");
+  const len = new DataView(head.buffer).getUint32(16, true);
+  if (BACKUP_HEAD + len > file.size) throw bad("projImportCut");
+  let man;
+  try { man = JSON.parse(await file.slice(BACKUP_HEAD, BACKUP_HEAD + len).text()); } catch { throw bad("projImportBad"); }
+  if (!man || man.format !== "astrofly-backup" || !Array.isArray(man.projects) || !Array.isArray(man.parts)) throw bad("projImportBad");
+  if (!(man.version <= BACKUP_VERSION)) throw bad("projImportNewer");
+  const offs = [];
+  let off = BACKUP_HEAD + len;
+  for (const s of man.parts) {
+    if (!Number.isSafeInteger(s) || s < 0) throw bad("projImportBad");
+    offs.push(off);
+    off += s;
+  }
+  if (off !== file.size) throw bad("projImportCut");
+  return {
+    man,
+    part(i, type) {
+      if (!Number.isInteger(i) || i < 0 || i >= offs.length) throw bad("projImportBad");
+      return file.slice(offs[i], offs[i] + man.parts[i], type || "");
+    },
+  };
+}
+
+/** Ein eigenes Preset aus einer Sicherungsdatei: nur bekannte Regler, nur einfache Werte. */
+function backupCleanPreset(p) {
+  if (!p || typeof p !== "object" || !p.values || typeof p.values !== "object" || !Array.isArray(p.groups)) return null;
+  const groups = p.groups.filter((g) => Object.prototype.hasOwnProperty.call(USER_PRESET_GROUPS, g));
+  const allowed = new Set(groups.flatMap((g) => USER_PRESET_GROUPS[g]));
+  const values = {};
+  for (const [id, v] of Object.entries(p.values)) {
+    if (!allowed.has(id)) continue;
+    if (typeof v === "boolean" || typeof v === "number") values[id] = v;
+    else if (typeof v === "string") values[id] = v.slice(0, 200);
+  }
+  const aspect = groups.includes("format") && typeof p.aspect === "string" && /^[\w:.]{1,12}$/.test(p.aspect) ? p.aspect : null;
+  return groups.length ? { groups, values, aspect } : null;
+}
+
+/**
+ * Liest eine Sicherungsdatei in diesen Browser ein. Vorhandenes bleibt
+ * unberuehrt: Projekte mit gleichem Namen und Datum sowie Presets mit
+ * gleichem Namen werden uebersprungen.
+ */
+async function backupImport(file) {
+  const src = await backupOpen(file);
+  const res = { added: 0, skipped: 0, presets: 0 };
+  if (src.man.projects.length) {
+    const db = await projectDb();
+    const have = new Set((await idbReq(db.transaction("meta").objectStore("meta").getAll()))
+      .map((m) => m.name + "\n" + m.date));
+    for (const p of src.man.projects) {
+      if (!p || typeof p !== "object") throw Object.assign(new Error("projImportBad"), { i18n: "projImportBad" });
+      const raw = (await backupUnpack(p.meta, src)) || {};
+      const str = (s) => (typeof s === "string" ? s.slice(0, 300) : null);
+      const meta = {
+        name: str(raw.name) || "AstroFly",
+        date: Number.isFinite(raw.date) ? raw.date : Date.now(),
+        // nur eingebettete Vorschaubilder - nie eine Adresse, die der Browser abrufen wuerde
+        thumb: typeof raw.thumb === "string" && raw.thumb.startsWith("data:image/") ? raw.thumb : "",
+        starlessName: str(raw.starlessName),
+        starsName: str(raw.starsName),
+      };
+      const key = meta.name + "\n" + meta.date;
+      if (have.has(key)) { res.skipped++; continue; }
+      const data = await backupUnpack(p.data, src);
+      if (!data || !data.files || !(data.files.starless instanceof Blob) ||
+          !data.controls || typeof data.controls !== "object" || !data.extra || typeof data.extra !== "object") {
+        throw Object.assign(new Error("projImportBad"), { i18n: "projImportBad" });
+      }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(["meta", "data"], "readwrite");
+        const rq = tx.objectStore("meta").add(meta);
+        rq.onsuccess = () => tx.objectStore("data").put(data, rq.result);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+      have.add(key);
+      res.added++;
+    }
+  }
+  if (src.man.presets && typeof src.man.presets === "object") {
+    const all = userPresets();
+    for (const [name, p] of Object.entries(src.man.presets)) {
+      if (name === "__proto__" || !name || name.length > 200) continue;
+      if (Object.prototype.hasOwnProperty.call(all, name)) continue;
+      const clean = backupCleanPreset(p);
+      if (!clean) continue;
+      all[name] = clean;
+      res.presets++;
+    }
+    if (res.presets) {
+      localStorage.setItem(UP_KEY, JSON.stringify(all));
+      rebuildUserPresetList();
+    }
+  }
+  return res;
+}
+
+function backupErrText(err, key) {
+  if (err && err.i18n) return t(err.i18n);
+  return t(key, err && err.name === "QuotaExceededError" ? t("projQuota") : ((err && err.message) || ""));
+}
+
+/** Sicherungsdatei schreiben und zum Speichern anbieten; ids = nur diese Projekte. */
+async function backupSave(ids) {
+  try {
+    const b = await backupBuild(ids ? { ids } : { presets: true });
+    if (!b.projects && !b.presets) return { ok: false, msg: t("projBackupNone") };
+    const clean = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().slice(0, 80) || "AstroFly";
+    const day = new Date().toISOString().slice(0, 10);
+    saveBlob(b.blob, ids ? clean(b.name) + ".astrofly" : `AstroFly-backup-${day}.astrofly`);
+    const mb = b.blob.size / 1048576;
+    const mbTxt = (mb < 10 ? mb.toFixed(1) : String(Math.round(mb))).replace(".", I18N.lang === "de" ? "," : ".");
+    return { ok: true, msg: ids ? t("projExportDone", b.name) : t("projBackupDone", b.projects, b.presets, mbTxt) };
+  } catch (err) {
+    console.error(err);
+    return { ok: false, msg: backupErrText(err, "projBackupErr") };
+  }
+}
+
+$("btnProjBackup").addEventListener("click", async () => {
+  projStatus(t("projBackupBusy"));
+  const r = await backupSave(null);
+  projStatus(r.msg, !r.ok);
+});
+$("btnProjImport").addEventListener("click", () => $("fileProjImport").click());
+$("fileProjImport").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  projStatus(t("projImporting"));
+  const sum = { added: 0, skipped: 0, presets: 0 };
+  let failed = null;
+  for (const f of files) {
+    try {
+      const r = await backupImport(f);
+      sum.added += r.added; sum.skipped += r.skipped; sum.presets += r.presets;
+    } catch (err) {
+      console.error(err);
+      failed = backupErrText(err, "projImportErr");
+      break;
+    }
+  }
+  await rebuildProjectList();
+  if (failed) projStatus(failed, true);
+  else projStatus(t("projImportDone", sum.added, sum.skipped, sum.presets));
+  moveUpdate(false);
+});
+
+// ------------------------------------------------- Umzug auf die neue Adresse
+// AstroFly zieht von michaeld1988.github.io/AstroFly/ auf eine eigene Adresse
+// um. Projekte und Presets haengen im Browser an der alten Adresse und kommen
+// nicht von selbst mit. Der Hinweis erscheint nur an der alten Adresse:
+//   vorher  - wer Projekte oder Presets hat, bekommt die Sicherungsdatei angeboten
+//   nachher - die alte Adresse leitet um, die App startet dort aber weiter aus
+//             dem Offline-Speicher (Service Worker): letzte Gelegenheit, die
+//             Sicherungsdatei zu holen, dazu der Weg zur neuen Adresse
+// Erkannt wird der Umzug daran, dass eine eigene Datei an der alten Adresse
+// nicht mehr ausgeliefert, sondern weitergeleitet wird.
+const MOVE = {
+  oldHost: "michaeld1988.github.io",
+  oldBase: "/AstroFly/",
+  newHome: "https://astrofly.michaeldoehler.com/",
+  announce: true,      // schon vor dem Umzug auf die neue Adresse hinweisen
+  snoozeDays: 14,
+};
+const MOVE_SNOOZE_KEY = "astrofly-move-snooze";
+const MOVE_SEEN_KEY = "astrofly-moved";
+let moveKind = null;
+
+function moveTargetUrl() {
+  const p = location.pathname;
+  const rest = p.startsWith(MOVE.oldBase) ? p.slice(MOVE.oldBase.length) : "";
+  return MOVE.newHome + rest.replace(/index\.html$/, "");
+}
+
+/** Leitet die alte Adresse schon um? true, false oder null (unklar, z. B. offline). */
+async function moveProbe() {
+  try {
+    const res = await fetch("sw.js?moved=" + Date.now(), { cache: "no-store", redirect: "manual" });
+    if (res.type === "opaqueredirect") return true;
+    return res.ok ? false : null;
+  } catch {
+    return null;
+  }
+}
+
+function moveBannerKind({ onOldHost, moved, hasData, snoozeUntil, now }) {
+  if (!onOldHost) return null;
+  if (moved) return hasData ? "done" : "doneEmpty";
+  if (!MOVE.announce || !hasData) return null;
+  return now < snoozeUntil ? null : "soon";
+}
+
+function moveRender() {
+  const box = $("moveBanner");
+  box.hidden = !moveKind;
+  if (!moveKind) return;
+  const addr = moveTargetUrl().replace(/^https?:\/\//, "").replace(/\/$/, "");
+  $("moveText").textContent = t({ soon: "moveSoon", done: "moveDone", doneEmpty: "moveDoneEmpty" }[moveKind], addr);
+  $("btnMoveBackup").hidden = moveKind === "doneEmpty";
+  $("btnMoveOpen").hidden = moveKind === "soon";
+  $("btnMoveLater").hidden = moveKind !== "soon";
+}
+
+async function moveUpdate(probe) {
+  const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const onOldHost = location.hostname === MOVE.oldHost;
+  let moved = false, hasData = false;
+  if (onOldHost) {
+    moved = lsGet(MOVE_SEEN_KEY) === "1";
+    if (probe) {
+      const r = await moveProbe();
+      if (r !== null) {
+        moved = r;
+        try { if (r) localStorage.setItem(MOVE_SEEN_KEY, "1"); else localStorage.removeItem(MOVE_SEEN_KEY); } catch { /* egal */ }
+      }
+    }
+    let n = Object.keys(userPresets()).length;
+    try {
+      const db = await projectDb();
+      n += await idbReq(db.transaction("meta").objectStore("meta").count());
+    } catch { /* kein IndexedDB: dann zaehlen nur die Presets */ }
+    hasData = n > 0;
+  }
+  moveKind = moveBannerKind({ onOldHost, moved, hasData, snoozeUntil: Number(lsGet(MOVE_SNOOZE_KEY)) || 0, now: Date.now() });
+  moveRender();
+}
+
+function moveSnooze() {
+  try { localStorage.setItem(MOVE_SNOOZE_KEY, String(Date.now() + MOVE.snoozeDays * 86400000)); } catch { /* egal */ }
+}
+
+$("btnMoveBackup").addEventListener("click", async () => {
+  const st = $("moveStatus");
+  st.hidden = false;
+  st.classList.remove("error");
+  st.textContent = t("projBackupBusy");
+  const r = await backupSave(null);
+  st.textContent = r.msg;
+  st.classList.toggle("error", !r.ok);
+  // vor dem Umzug reicht die Erinnerung danach fuer eine Weile - der Hinweis
+  // selbst bleibt bis zum naechsten Start stehen, damit die Meldung lesbar ist
+  if (r.ok && moveKind === "soon") moveSnooze();
+});
+$("btnMoveOpen").addEventListener("click", () => { location.href = moveTargetUrl(); });
+// sofort schliessen, nicht erst nach der Rueckfrage bei der Datenbank
+$("btnMoveLater").addEventListener("click", () => { moveSnooze(); moveKind = null; moveRender(); });
+I18N.onChange.push(moveRender);
+moveUpdate(true);
 
 // ------------------------------------------------- Szenario-Tab (Wegpunkte)
 
@@ -11509,14 +12424,14 @@ $("btnDemo").addEventListener("click", async () => {
 });
 
 $("fileStarless").addEventListener("change", (e) => {
-  if (e.target.files[0]) loadFile("starless", e.target.files[0]);
+  if (e.target.files[0]) loadFile("starless", e.target.files[0]).then(autoSolve);
 });
 $("fileCombined").addEventListener("change", (e) => {
-  if (e.target.files[0]) loadCombined(e.target.files[0]);
+  if (e.target.files[0]) loadCombined(e.target.files[0]).then(autoSolve);
   e.target.value = "";
 });
 $("fileStars").addEventListener("change", (e) => {
-  if (e.target.files[0]) loadFile("stars", e.target.files[0]);
+  if (e.target.files[0]) loadFile("stars", e.target.files[0]).then(autoSolve);
 });
 
 // Drag & Drop auf die Buttons und die Bühne
@@ -11527,7 +12442,7 @@ for (const [zone, which] of [["dropStarless", "starless"], ["dropStars", "stars"
   el.addEventListener("drop", (e) => {
     e.preventDefault();
     el.classList.remove("dragover");
-    if (e.dataTransfer.files[0]) loadFile(which, e.dataTransfer.files[0]);
+    if (e.dataTransfer.files[0]) loadFile(which, e.dataTransfer.files[0]).then(autoSolve);
   });
 }
 const stage = $("stage");
@@ -11535,8 +12450,8 @@ stage.addEventListener("dragover", (e) => e.preventDefault());
 stage.addEventListener("drop", (e) => {
   e.preventDefault();
   const files = [...e.dataTransfer.files];
-  if (files[0]) loadFile("starless", files[0]);
-  if (files[1]) loadFile("stars", files[1]);
+  // beide Bilder abwarten, dann einmal lösen (Haken "automatisch lösen")
+  Promise.all([files[0] && loadFile("starless", files[0]), files[1] && loadFile("stars", files[1])]).then(autoSolve);
 });
 
 // ---------------------------------------------------------------- Export

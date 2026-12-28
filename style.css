@@ -166,6 +166,10 @@ h2 {
   padding-bottom: 7px; border-bottom: 1px solid var(--border);
 }
 h2 .hint { color: var(--faint); text-transform: none; letter-spacing: 0; font-weight: normal; }
+/* Die Ueberschrift bleibt einzeilig, auch wenn rechts die Aenderungsmarke dazukommt:
+   der Titel behaelt seine Breite, der Zusatz in Klammern wird notfalls gekuerzt */
+h2.oneline > span:first-child { white-space: nowrap; flex: none; }
+h2.oneline .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 h2.subhead { margin-top: 18px; }
 /* Zwischenueberschriften duerfen nicht am Element darueber kleben */
 section > h2:not(:first-child) { margin-top: 22px; }
@@ -257,6 +261,9 @@ input.outedit {
 
 #loadStatus { font-size: 12px; color: var(--muted); margin-top: 8px; min-height: 15px; }
 #loadStatus.error { color: #ff8080; }
+/* Haken "automatisch loesen" im Abschnitt Bilder laden: Objektfeld, Knopf, Meldung */
+#autoSolveBox { margin: 8px 0 12px; }
+#autoSolveStatus.error { color: #ff8080; }
 
 /* depth */
 .depthrow { display: flex; gap: 10px; align-items: flex-start; }
@@ -772,6 +779,8 @@ button.primary:not(:disabled):hover { border-color: var(--accent); }
 .projinfo small { color: var(--faint); font-size: 11px; }
 .projbtns { display: flex; gap: 6px; margin-top: 3px; }
 .projbtns .secondary { padding: 4px 12px; font-size: 12px; }
+.projbtns .secondary, .projbtns .secondary + .secondary { margin-top: 0; }
+#projBackupTip { margin-top: 16px; }
 
 
 /* ---------- Gefuehrter Einstieg ---------- */
