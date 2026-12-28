@@ -7,6 +7,18 @@ Dieser Ordner enthält den jeweils aktuellen Teststand und kann jederzeit
 von der Live-Version abweichen. Die offizielle App liegt eine Ebene höher:
 https://michaeld1988.github.io/AstroFly/
 
+## Stand b8 (28.12.2026): Koordinaten eintragen, automatisch platesolven
+
+Nur die Aenderung aus Alpha a23, von Michael fuer die Beta freigegeben; das
+Umzugspaket (a17) ist weiterhin nicht enthalten. Bringt eine Datei RA/Dec im
+Kopf mit, stehen die Koordinaten von selbst im Objektfeld. Ein Haken im
+Abschnitt "Bilder laden" loest das Bild nach dem Laden ohne Zutun; ohne Ort
+fragt die App nach dem Objekt, zu wenige Sterne geben eine Fehlermeldung.
+Dazu bleibt die Ueberschrift "Bilder laden" einzeilig. Uebertragen als Patch
+der Alpha-Aenderung (`app.js`, `i18n.js`, `platesolve.js`, `style.css`) plus
+dem neuen Block in `index.html`. Einzelheiten in `alpha/ALPHA.md` (Stand a23).
+Live hat es noch nicht.
+
 ## Stand b7 (27.12.2026): Fertig-Meldung nennt die gewaehlte Bildrate
 
 Kleiner Fehler, in allen drei Kanaelen zugleich behoben (live v2026-12-27-1,

@@ -618,8 +618,32 @@ function psHintFromHeader(h) {
   return { ra, dec, fieldH: fieldH > 0.02 && fieldH < 120 ? fieldH : undefined };
 }
 
+/**
+ * Koordinaten zum Eintragen ins Objektfeld: "05h 35m 26.4s −04° 46′ 35″".
+ * psParseCoords liest genau diese Form wieder ein.
+ */
+function psFormatCoords(ra, dec) {
+  const two = (n) => String(n).padStart(2, "0");
+  const t = Math.round((((ra % 360) + 360) % 360) / 15 * 36000) % (24 * 36000);     // Zehntelsekunden
+  const a = Math.round(Math.abs(dec) * 3600);                                        // Bogensekunden
+  return `${two(Math.floor(t / 36000))}h ${two(Math.floor((t % 36000) / 600))}m ${((t % 600) / 10).toFixed(1).padStart(4, "0")}s ` +
+    `${dec < 0 && a > 0 ? "\u2212" : "+"}${two(Math.floor(a / 3600))}\u00b0 ${two(Math.floor((a % 3600) / 60))}\u2032 ${two(a % 60)}\u2033`;
+}
+
+/**
+ * Objektname aus dem Kopf (OBJECT), wie ihn Aufnahmeprogramme eintragen. Nur
+ * zweite Wahl, wenn kein Ort dasteht. Platzhalter der Programme und leere
+ * Angaben gelten nicht.
+ */
+function psObjectFromHeader(h) {
+  const s = h && h.OBJECT !== undefined ? String(h.OBJECT).replace(/\s+/g, " ").trim() : "";
+  if (s.length < 2 || s.length > 40 || !/[A-Za-z]/.test(s)) return null;
+  if (/^(unknown|unbekannt|none|n\/?a|null|undefined|object|target|test|light|lights?frame|snapshot|preview|image|bild)$/i.test(s)) return null;
+  return s;
+}
+
 if (typeof module !== "undefined") {
   module.exports = { psProject, psUnproject, psQuad, psNormQuad, psBuildQuads, psIndexQuads, psCandidates, psFitSimilarity,
     psFitAffine, psInvert, psMatch, psFindTransform, psMakeWcs, psCatalogFor, psParseStars, psLadder, psSolve,
-    psParseCoords, psNameKey, psCatalogName, psHintFromHeader, psSexagesimal, PS_ALIASES, PS_FIXED };
+    psParseCoords, psNameKey, psCatalogName, psHintFromHeader, psSexagesimal, psFormatCoords, psObjectFromHeader, PS_ALIASES, PS_FIXED };
 }

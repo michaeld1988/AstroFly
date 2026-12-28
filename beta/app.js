@@ -2095,7 +2095,7 @@ function decodeFits(buf, fileName) {
   let wcs = null;
   try { wcs = parseWcsHeader(bytes.subarray(0, dataStart)); } catch { /* keine Lösung im Header */ }
   // ohne Lösung: wohin das Teleskop zeigte, als Hinweis für das eigene Plate-Solving
-  return { canvas: c, width: w, height: hgt, name: fileName, wcs, hint: wcs ? null : psHintFromHeader(h) };
+  return { canvas: c, width: w, height: hgt, name: fileName, wcs, hint: wcs ? null : psHintFromHeader(h), object: psObjectFromHeader(h) };
 }
 
 // ---------------------------------------------------------------- XISF (PixInsight)
@@ -2211,6 +2211,7 @@ function xisfParseHeader(bytes) {
   fill("RA", "Observation:Center:RA"); fill("DEC", "Observation:Center:Dec");
   fill("FOCALLEN", "Instrument:Telescope:FocalLength", 1000);     // Meter -> Millimeter
   fill("XPIXSZ", "Instrument:Sensor:XPixelSize");
+  if (h.OBJECT === undefined && prop["Observation:Object:Name"]) h.OBJECT = prop["Observation:Object:Name"];
   h.NAXIS1 = String(geo[0]); h.NAXIS2 = String(geo[1]);
   return { image, h, width: geo[0], height: geo[1], channels: geo[2] };
 }
@@ -2287,7 +2288,7 @@ function decodeXisf(buf, fileName) {
   c.getContext("2d").putImageData(new ImageData(rgba, w, hgt), 0, 0);
   let wcs = null;
   try { wcs = wcsFromHeader(h); } catch { /* keine Lösung in den Schlüsselwörtern */ }
-  return { canvas: c, width: w, height: hgt, name: fileName, wcs, hint: wcs ? null : psHintFromHeader(h), vals, planes };
+  return { canvas: c, width: w, height: hgt, name: fileName, wcs, hint: wcs ? null : psHintFromHeader(h), object: psObjectFromHeader(h), vals, planes };
 }
 
 async function decodeFile(file) {
@@ -8832,7 +8833,7 @@ const CTL_DEFAULTS = new Map();
 // Regler, die nichts ueber das Bild aussagen (Ansicht, Namen, Auswahllisten)
 const CHANGE_IGNORE = new Set([
   "ctlViewSize", "ctlFps", "ctlSimpleFx", "ctlSimpleDir", "ctlSimpleDuration",
-  "ctlBandShow", "ctlSpinShow", "selMoonObj", "ctlDepthRes",
+  "ctlBandShow", "ctlSpinShow", "selMoonObj", "ctlDepthRes", "ctlAutoSolve",
 ]);
 
 function changeScope(el) {
@@ -10055,7 +10056,7 @@ $("fileWcs").addEventListener("change", async () => {
   } catch (e) {
     state.wcs = null;
     // dem Nutzer sagen, WAS fehlt: keine Lösung, andere Projektion oder falscher Dateityp
-    if (e && e.kind === "nosol" && e.hint) { state.solveHint = { ...e.hint, from: file.name }; psHintUi(); }
+    if (e && e.kind === "nosol" && e.hint) { state.solveHint = { ...e.hint, from: file.name }; psAutoFill(true); }
     gaiaTransient = e && e.kind === "nosol" ? { key: e.hint ? "gaiaWcsNoSolHint" : "gaiaWcsNoSol", args: [] }
       : e && e.kind === "proj" ? { key: "gaiaWcsProj", args: [e.detail || "?"] }
       : e && e.kind === "notfits" ? { key: "gaiaWcsNotFits", args: [] }
@@ -10070,24 +10071,77 @@ $("fileWcs").addEventListener("change", async () => {
 // oder Koordinaten) oder aus dem FITS-Kopf, Sterne aus dem Sternpuffer. Das
 // Ergebnis ist eine WCS wie aus einer geladenen Datei.
 state.solveHint = null;   // { ra, dec, fieldH?, from } aus einem FITS-Kopf ohne Lösung
+state.solveObject = null; // Objektname aus dem Kopf (OBJECT): zweite Wahl, wenn kein Ort dasteht
+state.solveFill = "";     // was zuletzt automatisch ins Objektfeld eingetragen wurde
+state.slotSeq = { starless: 0, stars: 0 };   // laufende Nummer des letzten Ladens je Bildplatz
+state.wcsFrom = null;     // { wcs, slot, seq }: Lösung aus einem Dateikopf oder selbst gelöst
+state.solving = false;
+state.autoSolve = false;  // Haken "nach dem Laden automatisch lösen" (je Browser gemerkt)
 
-/** Platzhalter des Eingabefelds: sagt, wenn schon ein Ort aus einer Datei vorliegt. */
+// Das Objektfeld gibt es zweimal: im Daten-Tab und, bei gesetztem Haken, im
+// Abschnitt "Bilder laden". Beide zeigen immer denselben Inhalt
+const PS_FIELDS = ["psName", "psNameLoad"];
+function psNameSet(v) { for (const id of PS_FIELDS) $(id).value = v; }
+
+/** Platzhalter der Eingabefelder: sagt, wenn schon ein Ort aus einer Datei vorliegt. */
 function psHintUi() {
-  const inp = $("psName");
-  if (inp) inp.placeholder = state.solveHint ? t("psHintPh", state.solveHint.from) : t("psNamePh");
+  for (const id of PS_FIELDS) $(id).placeholder = state.solveHint ? t("psHintPh", state.solveHint.from) : t("psNamePh");
 }
 
+/**
+ * Trägt den Ort aus dem Dateikopf ins Objektfeld ein (oder, ohne Ort, den
+ * Objektnamen aus dem Kopf). Eine Datei mit Ort überschreibt das Feld (force),
+ * sonst weicht nur ein früherer automatischer Eintrag - was der Nutzer selbst
+ * getippt hat, bleibt stehen.
+ */
+function psAutoFill(force) {
+  const fill = state.solveHint ? psFormatCoords(state.solveHint.ra, state.solveHint.dec) : state.solveObject || "";
+  const cur = $("psName").value.trim();
+  if (force || !cur || cur === state.solveFill) psNameSet(fill);
+  state.solveFill = fill;
+  psHintUi();
+}
+
+/** Gilt die vorhandene Lösung für die geladenen Bilder? Von Hand geladene, aus Projekt oder Demo: immer. */
+function wcsIsCurrent() {
+  const f = state.wcsFrom;
+  if (!state.wcs) return false;
+  if (!f || f.wcs !== state.wcs) return true;
+  // aus einem Dateikopf oder selbst gelöst: nur solange genau diese Datei noch geladen ist
+  return state.slotSeq[f.slot] === f.seq;
+}
+
+// Statuszeile unter dem Haken im Abschnitt "Bilder laden": dieselben Meldungen wie im Daten-Tab
+const PS_ERRORS = new Set(["psNeedStars", "psNoMatch", "psNoName", "psNameDown", "psDown", "autoSolveFewStars"]);
+let autoSolveMsg = null;
+function autoSolveSay(key, args) {
+  autoSolveMsg = key ? { key, args: args || [] } : null;
+  autoSolveRender();
+}
+function autoSolveRender() {
+  $("autoSolveBox").hidden = !state.autoSolve;
+  const el = $("autoSolveStatus");
+  el.hidden = !autoSolveMsg;
+  el.textContent = autoSolveMsg ? t(autoSolveMsg.key, ...autoSolveMsg.args) : "";
+  el.classList.toggle("error", !!autoSolveMsg && PS_ERRORS.has(autoSolveMsg.key));
+}
+I18N.onChange.push(autoSolveRender);
+
 async function solveImage() {
-  const say = (key, ...args) => { gaiaTransient = { key, args }; updateGaiaStatus(); };
+  const say = (key, ...args) => { gaiaTransient = { key, args }; updateGaiaStatus(); autoSolveSay(key, args); };
+  if (state.solving) return;
   if (!state.stars || !(state.maskStarCount >= 8)) { say("psNeedStars"); return; }
   const text = $("psName").value.trim();
   if (!text && !state.solveHint) { say("psNeedName"); return; }
-  const btn = $("btnSolve");
-  btn.disabled = true;
+  // steht der automatisch eingetragene Ort unverändert im Feld, gilt der genaue Wert aus der Datei
+  const fromFile = !!state.solveHint && (!text || text === state.solveFill);
+  const src = state.stars, seq = state.slotSeq.stars, seqStarless = state.slotSeq.starless;
+  state.solving = true;
+  for (const id of ["btnSolve", "btnSolveLoad"]) $(id).disabled = true;
   let label = text;
   try {
     let hint;
-    if (text) {
+    if (!fromFile) {
       say("psLookup", text);
       const pos = await psResolve(text);
       // der Maßstab aus einem FITS-Kopf gilt auch dann, wenn der Ort getippt wurde
@@ -10105,9 +10159,12 @@ async function solveImage() {
       hint, fetchStars: psFetchStars, flipH: mirrored(state.flipH), flipV: mirrored(state.flipV),
       onStage: (fieldH) => say("psSolving", fieldH),
     });
+    // inzwischen wurde eine andere Sternmaske geladen: das Ergebnis gehört nicht mehr dazu
+    if (state.stars !== src) return;
     if (!wcs) { say("psNoMatch", label); return; }
     wcs._name = "AstroFly: " + label;
     state.wcs = wcs;
+    state.wcsFrom = { wcs, slot: "stars", seq };
     state.wcsFlip = undefined; state.wcsFit = null;
     state.gaiaCatalog = null;
     state.gaiaDepth = null; state.gaiaInfo = null; state.gaiaColorRGB = null; state.gaiaPM = null;
@@ -10120,12 +10177,50 @@ async function solveImage() {
     else if (e && e.kind === "namedown") say("psNameDown", text);
     else say("psDown");
   } finally {
-    btn.disabled = false;
+    state.solving = false;
+    for (const id of ["btnSolve", "btnSolveLoad"]) $(id).disabled = false;
+    // währenddessen wurde ein Bild geladen: für den neuen Stand von vorn
+    if (state.autoSolve && (state.stars !== src || state.slotSeq.stars !== seq || state.slotSeq.starless !== seqStarless)) autoSolve();
+    else if (state.stars !== src) solveImage();
   }
 }
-$("btnSolve").addEventListener("click", solveImage);
-$("psName").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); solveImage(); } });
+
+/**
+ * Haken "nach dem Laden automatisch lösen": läuft nach jedem Laden durch den
+ * Nutzer. Zuerst zählt der Ort aus dem Dateikopf (RA/Dec), dann der Eintrag
+ * im Objektfeld. Fehlt beides, wird nach dem Objekt gefragt. Eine Lösung, die
+ * zu den geladenen Dateien gehört, bleibt unangetastet.
+ */
+async function autoSolve() {
+  if (!state.autoSolve || state.solving) return;
+  if (state.moonMode || !(state.starless || state.stars)) { autoSolveSay(null); return; }
+  if (wcsIsCurrent()) { autoSolveSay("autoSolveHave", [state.wcs._name || "WCS"]); return; }
+  if (!state.stars) { autoSolveSay("autoSolveWaitMask"); return; }
+  if (!(state.maskStarCount >= 8)) { autoSolveSay("autoSolveFewStars", [state.maskStarCount]); return; }
+  if (!state.solveHint && !$("psName").value.trim()) {
+    autoSolveSay("autoSolveNeedName");
+    $("psNameLoad").focus({ preventScroll: true });
+    return;
+  }
+  await solveImage();
+}
+
+for (const id of ["btnSolve", "btnSolveLoad"]) $(id).addEventListener("click", solveImage);
+for (const id of PS_FIELDS) {
+  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); solveImage(); } });
+  $(id).addEventListener("input", () => { for (const other of PS_FIELDS) if (other !== id) $(other).value = $(id).value; });
+}
 I18N.onChange.push(psHintUi);
+
+try { state.autoSolve = localStorage.getItem("astrofly-autosolve") === "1"; } catch { /* privates Fenster */ }
+$("ctlAutoSolve").checked = state.autoSolve;
+autoSolveRender();
+$("ctlAutoSolve").addEventListener("change", () => {
+  state.autoSolve = $("ctlAutoSolve").checked;
+  try { localStorage.setItem("astrofly-autosolve", state.autoSolve ? "1" : "0"); } catch { /* privates Fenster */ }
+  autoSolveSay(null);
+  autoSolve();
+});
 
 $("btnGaia").addEventListener("click", async () => {
   if (!state.wcs || !state.maskStarCount) return;
@@ -10498,7 +10593,9 @@ async function loadCombined(file) {
     if (img.wcs) res.starless.wcs = img.wcs;
     await loadFile("starless", fStarless, res.starless);
     await loadFile("stars", fStars, res.stars_);
-    if (img.hint) { state.solveHint = { ...img.hint, from: file.name }; psHintUi(); }
+    if (img.hint) state.solveHint = { ...img.hint, from: file.name };
+    if (img.object) state.solveObject = img.object;
+    psAutoFill(!!img.hint);
     $("nameCombined").removeAttribute("data-i18n");
     $("nameCombined").textContent = `${file.name} (${img.width}×${img.height})`;
     $("dropCombined").classList.add("loaded");
@@ -10569,14 +10666,19 @@ async function loadFile(which, file, preDecoded) {
       processStarMask();
     }
     // Ort (und Maßstab) aus dem FITS-Kopf merken; ein neues Bild ohne Kopf macht ihn ungültig
+    const slot = which === "starless" ? "starless" : "stars";
+    state.slotSeq[slot] = Math.max(state.slotSeq.starless, state.slotSeq.stars) + 1;
     if (img.hint) state.solveHint = { ...img.hint, from: file.name };
     else if (which === "starless") state.solveHint = null;
-    psHintUi();
+    if (img.object) state.solveObject = img.object;
+    else if (which === "starless") state.solveObject = null;
+    psAutoFill(!!img.hint);
     // Plate-Solve-Lösung aus dem FITS-Header direkt übernehmen - der
     // separate WCS-Upload im Wissenschafts-Tab entfällt dann
     if (img.wcs) {
       img.wcs._name = file.name;
       state.wcs = img.wcs;
+      state.wcsFrom = { wcs: img.wcs, slot, seq: state.slotSeq[slot] };
       state.wcsFlip = undefined; state.wcsFit = null;
       state.gaiaCatalog = null;
       state.gaiaDepth = null; state.gaiaInfo = null; state.gaiaColorRGB = null; state.gaiaPM = null;
@@ -10867,7 +10969,7 @@ function captureControls() {
   const out = {};
   for (const el of document.querySelectorAll("#panel input[id], #panel select[id]")) {
     if (el.type === "file") continue;
-    if (el.id === "projName" || el.id === "userPresetName") continue;
+    if (el.id === "projName" || el.id === "userPresetName" || el.id === "ctlAutoSolve" || el.id === "psNameLoad") continue;
     if (el.closest("#wpList") || el.closest("#easeEditor")) continue;
     out[el.id] = el.type === "checkbox" ? el.checked : el.value;
   }
@@ -11906,14 +12008,14 @@ $("btnDemo").addEventListener("click", async () => {
 });
 
 $("fileStarless").addEventListener("change", (e) => {
-  if (e.target.files[0]) loadFile("starless", e.target.files[0]);
+  if (e.target.files[0]) loadFile("starless", e.target.files[0]).then(autoSolve);
 });
 $("fileCombined").addEventListener("change", (e) => {
-  if (e.target.files[0]) loadCombined(e.target.files[0]);
+  if (e.target.files[0]) loadCombined(e.target.files[0]).then(autoSolve);
   e.target.value = "";
 });
 $("fileStars").addEventListener("change", (e) => {
-  if (e.target.files[0]) loadFile("stars", e.target.files[0]);
+  if (e.target.files[0]) loadFile("stars", e.target.files[0]).then(autoSolve);
 });
 
 // Drag & Drop auf die Buttons und die Bühne
@@ -11924,7 +12026,7 @@ for (const [zone, which] of [["dropStarless", "starless"], ["dropStars", "stars"
   el.addEventListener("drop", (e) => {
     e.preventDefault();
     el.classList.remove("dragover");
-    if (e.dataTransfer.files[0]) loadFile(which, e.dataTransfer.files[0]);
+    if (e.dataTransfer.files[0]) loadFile(which, e.dataTransfer.files[0]).then(autoSolve);
   });
 }
 const stage = $("stage");
@@ -11932,8 +12034,8 @@ stage.addEventListener("dragover", (e) => e.preventDefault());
 stage.addEventListener("drop", (e) => {
   e.preventDefault();
   const files = [...e.dataTransfer.files];
-  if (files[0]) loadFile("starless", files[0]);
-  if (files[1]) loadFile("stars", files[1]);
+  // beide Bilder abwarten, dann einmal lösen (Haken "automatisch lösen")
+  Promise.all([files[0] && loadFile("starless", files[0]), files[1] && loadFile("stars", files[1])]).then(autoSolve);
 });
 
 // ---------------------------------------------------------------- Export

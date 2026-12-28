@@ -823,10 +823,10 @@ async function testChannel(browser, base, channel) {
         xf.hint === "83.8600 -4.7764" && xf.wcs === "83.82 -5.39 64x48" && xf.head === "wcs 83.82 | nosol hint | nosol" && xf.cut && xf.other && xf.codec,
         JSON.stringify({ hinweis: xf.hint, wcs: xf.wcs, kopf: xf.head, abgeschnitten: xf.cut, fremd: xf.other, kompression: xf.codec }));
     }
-    // Automatisch platesolven (vorerst nur Alpha): der Ort aus dem Dateikopf steht im Objektfeld, der Haken im
+    // Automatisch platesolven (Alpha und Beta): der Ort aus dem Dateikopf steht im Objektfeld, der Haken im
     // Abschnitt "Bilder laden" loest nach dem Laden von selbst. Loeser und Namenssuche sind hier ersetzt -
     // geprueft wird der Ablauf darum herum (wann geloest wird, wann gefragt, wann eine Loesung bleibt)
-    if (channel === "alpha") {
+    if (channel !== "root") {
       const fmt = await page.evaluate(() => {
         const bad = [];
         for (const [ra, dec] of [[83.8600437, -4.7763614], [0, 0], [359.99999, 89.99999], [10.68471, 41.26875], [201.365, -43.0192], [83.82, -0.0001], [359.9999999, -0.4], [299.999999, 5.999999]]) {
