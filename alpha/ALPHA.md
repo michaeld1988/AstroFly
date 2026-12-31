@@ -11,6 +11,23 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a25 (31.12.2026): nahe Sterne bei jedem Flugtempo gleich viele
+
+Beim Standardtempo 40 zeigte a24 nur einen Bruchteil der nahen Sterne von
+Tempo 100, weil die Sichtbarkeit an einem festen Bildschirmtempo hing.
+
+- `wMove` misst das Tempo eines Teilchens jetzt am Tempo der Kamera selbst
+  (`camV`: vorwaerts, seitlich, Drehung). Welche Teilchen sich zeigen, ist
+  damit eine Frage ihrer Lage: nahe der Flugachse und weit hinten bleibt das
+  Motiv frei, aussen ziehen sie vorbei. Bei jedem Flugtempo sind es gleich
+  viele, ein ruhiger Flug laesst sie nur ruhiger vorbeiziehen (kuerzere
+  Striche, eher weiche Punkte).
+- Steht die Kamera fast (unter etwa Tempo 11, voll ab etwa Tempo 33), blendet
+  die ganze Wolke aus. Im Stand aendert sich weiter kein Pixel.
+- Tempo 100 ist unveraendert (Abweichung hoechstens 5 von 255, Messwerte
+  gegen das Referenzvideo wie in a24).
+- Test: die Pruefung der Durchflug-Sterne vergleicht jetzt auch Tempo 40.
+
 ## Stand a24 (31.12.2026): Durchflug-Sterne und filmischer Verschluss
 
 Wunsch von Michael nach einem Referenzvideo: Sterne, die nah an der Kamera
