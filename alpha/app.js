@@ -1030,7 +1030,14 @@ void main() {
     // ausblenden; sehr lange Striche verlieren sich
     // (Tempo in Bildhoehen je Sekunde - unabhaengig von Verschluss und Bildrate)
     float spN = fullN / uPixelsY / max(uNearExp, 1e-4);
-    float wMove = smoothstep(0.054, 0.19, spN);
+    // Gemessen wird am Tempo der Kamera selbst (vorwaerts, seitlich, Drehung):
+    // Welche Teilchen sich zeigen, ist damit eine Frage ihrer Lage und bei
+    // jedem Flugtempo gleich - ein ruhiger Flug hat gleich viele nahe Sterne
+    // wie ein schneller, sie ziehen nur ruhiger vorbei. Nahe der Flugachse
+    // und weit hinten bewegt sich wenig: dort bleibt das Motiv frei. Steht
+    // die Kamera (fast), blendet die ganze Wolke aus
+    float camV = (abs(duE) + length(dLatE) * uCover + abs(dAngE) * 0.3) / max(uNearExp, 1e-4);
+    float wMove = smoothstep(0.6 * camV, 2.1 * camV, spN) * smoothstep(0.01, 0.03, camV);
     float wFar = 1.0 - smoothstep(0.62, 0.97, dz);
     float wNearEnd = smoothstep(0.0, 0.05, dz);
     float wLong = 1.0 - smoothstep(1.1, 2.7, spN);

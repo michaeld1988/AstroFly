@@ -85,6 +85,9 @@ async function testChannel(browser, base, channel) {
         set("ctlSpeed", 100);
         set("ctlNearStars", 0); const m0 = shot(tm);
         set("ctlNearStars", 60); out.flug = diff(m0, shot(tm));
+        // ruhiger Flug: gleich viele nahe Sterne, sie ziehen nur langsamer vorbei
+        set("ctlSpeed", 40); const r1 = shot(tm); set("ctlNearStars", 0); out.ruhig = diff(shot(tm), r1);
+        set("ctlSpeed", 100);
         // Kamera steht (kein Unterschied zum naechsten Augenblick): kein einziges Pixel darf sich aendern
         const ahead = camAhead; camAhead = (lt, cam) => ({ ...cam });
         set("ctlNearStars", 0); const s0 = shot(tm);
@@ -99,9 +102,9 @@ async function testChannel(browser, base, channel) {
         set("ctlNearStars", 0); set("ctlSpeed", keep.speed); canvas.width = keep.w; canvas.height = keep.h;
         return out;
       });
-      check(channel, "Durchflug-Sterne: aus als Standard, im Flug sichtbar und nur aufhellend, im Stand aendert sich kein Pixel",
-        nf.std[0] === 0 && nf.std[1] === 180 && nf.std[2] === "180\u00b0" && nf.flug[0] > 100 && nf.flug[1] === 0 && nf.stand[2] === 0 && nf.glErr === 0,
-        JSON.stringify({ standard: nf.std, flug: nf.flug, stand: nf.stand, glErr: nf.glErr }));
+      check(channel, "Durchflug-Sterne: aus als Standard, im Flug sichtbar und nur aufhellend (auch bei ruhigem Tempo), im Stand aendert sich kein Pixel",
+        nf.std[0] === 0 && nf.std[1] === 180 && nf.std[2] === "180\u00b0" && nf.flug[0] > 100 && nf.flug[1] === 0 && nf.ruhig[0] > nf.flug[0] * 0.6 && nf.ruhig[1] === 0 && nf.stand[2] === 0 && nf.glErr === 0,
+        JSON.stringify({ standard: nf.std, flug: nf.flug, ruhig: nf.ruhig, stand: nf.stand, glErr: nf.glErr }));
       check(channel, "Verschluss: laengere Belichtung streckt die nahen Sterne, unter 90 Grad bleibt es bei 90; beide Regler stehen im Projekt",
         nf.v0 === nf.v90 && nf.v180 > nf.v90 && nf.v360 > nf.v180 && nf.projekt,
         JSON.stringify({ grad0: nf.v0, grad90: nf.v90, grad180: nf.v180, grad360: nf.v360, projekt: nf.projekt }));
