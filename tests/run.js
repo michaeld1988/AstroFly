@@ -70,6 +70,42 @@ async function testChannel(browser, base, channel) {
     const demo = await page.evaluate(() => ({ stars: state.maskStarCount, w: state.starless.width }));
     check(channel, "Demo erkannt (Sterne, WCS)", demo.stars > 2000 && demo.w > 1000, `${demo.stars} Sterne`);
 
+    // Durchflug-Sterne und filmischer Verschluss (nur in Kanaelen, die die Regler schon haben)
+    if (await page.evaluate(() => !!document.getElementById("ctlNearStars"))) {
+      const nf = await page.evaluate(() => {
+        const set = (id, v) => { const el = $(id); el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
+        const keep = { speed: $("ctlSpeed").value, w: canvas.width, h: canvas.height };
+        const out = { std: [state.nearStars, state.shutter, $("outShutter").textContent] };
+        canvas.width = 640; canvas.height = 360;
+        const shot = (t) => { render(t); gl.finish(); const px = new Uint8Array(640 * 360 * 4); gl.readPixels(0, 0, 640, 360, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+        // [deutlich heller, deutlich dunkler, ueberhaupt anders]
+        const diff = (a, b) => { let up = 0, down = 0, any = 0; for (let i = 0; i < a.length; i += 4) { const d = (b[i] + b[i + 1] + b[i + 2]) - (a[i] + a[i + 1] + a[i + 2]); if (d !== 0) any++; if (d > 24) up++; else if (d < -24) down++; } return [up, down, any]; };
+        const tm = state.duration / 2;
+        set("ctlSpeed", 100);
+        set("ctlNearStars", 0); const m0 = shot(tm);
+        set("ctlNearStars", 60); out.flug = diff(m0, shot(tm));
+        // Kamera steht (kein Unterschied zum naechsten Augenblick): kein einziges Pixel darf sich aendern
+        const ahead = camAhead; camAhead = (lt, cam) => ({ ...cam });
+        set("ctlNearStars", 0); const s0 = shot(tm);
+        set("ctlNearStars", 60); out.stand = diff(s0, shot(tm));
+        camAhead = ahead;
+        // Verschlusswinkel: laenger belichtet = mehr Flaeche; unter 90 Grad bleiben die nahen Sterne bei 90
+        for (const sh of [0, 90, 180, 360]) { set("ctlShutter", sh); out["v" + sh] = diff(m0, shot(tm))[2]; }
+        set("ctlShutter", 180);
+        const c = captureControls();
+        out.projekt = "ctlNearStars" in c && "ctlShutter" in c;
+        out.glErr = gl.getError();
+        set("ctlNearStars", 0); set("ctlSpeed", keep.speed); canvas.width = keep.w; canvas.height = keep.h;
+        return out;
+      });
+      check(channel, "Durchflug-Sterne: aus als Standard, im Flug sichtbar und nur aufhellend, im Stand aendert sich kein Pixel",
+        nf.std[0] === 0 && nf.std[1] === 180 && nf.std[2] === "180\u00b0" && nf.flug[0] > 100 && nf.flug[1] === 0 && nf.stand[2] === 0 && nf.glErr === 0,
+        JSON.stringify({ standard: nf.std, flug: nf.flug, stand: nf.stand, glErr: nf.glErr }));
+      check(channel, "Verschluss: laengere Belichtung streckt die nahen Sterne, unter 90 Grad bleibt es bei 90; beide Regler stehen im Projekt",
+        nf.v0 === nf.v90 && nf.v180 > nf.v90 && nf.v360 > nf.v180 && nf.projekt,
+        JSON.stringify({ grad0: nf.v0, grad90: nf.v90, grad180: nf.v180, grad360: nf.v360, projekt: nf.projekt }));
+    }
+
     // Jeder Flug-Preset rendert ein nicht-schwarzes Bild ohne GL-Fehler
     const presets = await page.evaluate(() => {
       const out = {};

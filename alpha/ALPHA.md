@@ -11,6 +11,50 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a24 (31.12.2026): Durchflug-Sterne und filmischer Verschluss
+
+Wunsch von Michael nach einem Referenzvideo: Sterne, die nah an der Kamera
+vorbeiziehen, mit dezenter Bewegungsunschaerfe, "mehr mittendrin". Die
+bisherige Unschaerfe (Regler im Look-Tab) ist ihm zu praesent.
+
+Gemessen am Referenzvideo (720 x 1280, 30 fps): Fahrt um etwa das 1,8-fache
+mit weichem Anfahren; schnelle nahe Sterne nur in der schnellen Phase; ihr
+Strich ist halb so lang wie ihr Weg je Bild (180 Grad Verschluss), quer etwa
+1 px (Sigma), Spitzenhelligkeit um 166 von 255, Tempo im Mittel 2,7 % ihres
+Abstands vom Fluchtpunkt je Bild. Form: weiche Ellipsen, keine Staebchen.
+
+- **Verschluss** (`ctlShutter`, Sterne-Tab, 0 bis 360 Grad, Standard 180):
+  Belichtung = Winkel / 360 der Bildzeit des Exports (`state.exportFps`).
+  Gilt, solange der klassische Regler (`ctlMblur`) auf 0 steht
+  (`uStreakMode` = 1). Der Stern wird entlang seines Wegs weich gestreckt
+  (`filmStretch`: Varianz der Glocke plus Weg^2 / 12, in beiden Shadern
+  dieselbe Formel, `FILM_SG`) und um denselben Faktor dunkler. Kein
+  Kometenkopf, der Strich liegt mittig. Unter etwa 1 px Weg bleibt der Stern
+  ein Punkt. Echte Sternabbilder (Atlas) bleiben unveraendert.
+- **Nahe Sterne (Durchflug)** (`ctlNearStars`, Sterne-Tab, Standard 0 = aus):
+  zweiter Zeichendurchgang ueber denselben Sternpuffer (`uNearPass`). Jedes
+  Teilchen sitzt in einer Schachtel vor der Kamera (Tiefe `NEAR_STARS.depth`,
+  Nebelabstand = 1), die mit der Kamera wandert: was vorbei ist, beginnt
+  hinten neu. Perspektive echt (Ort / Abstand), Kameraweg `1 - 1/Zoom`. Der
+  Strich ist der exakte Weg zwischen offenem und geschlossenem Verschluss.
+  Sichtbar nur in Bewegung (Tempo in Bildhoehen je Sekunde, `wMove`), sehr
+  schnelle verlieren sich (`wLong`), hinter der Nebelebene ist Schluss
+  (`wPlane`). Farben von den eigenen Sternen. Die Foto-Sterne bleiben alle an
+  ihrem Platz; im Stand aendert der Regler kein Pixel. Die nahen Sterne
+  belichten immer filmisch, mindestens mit 90 Grad (`NEAR_STARS.minShutter`).
+- **Verworfen:** Foto-Sterne selbst nach vorn zu stellen (echte Perspektive
+  am Stern). Die schnellen verlassen das Bild sofort, es bleibt fast nichts
+  zu sehen, und das Foto verliert Sterne.
+- **Messwerte der Alpha** (Demo, Tempo 100, Regler 50, 180 Grad, gleiche
+  Auswertung wie beim Referenzvideo): Weg je Bild 13,4 px (Referenz 13,6),
+  Strich 6,2 px (8,6), Strich / Weg 0,46 (0,52), quer 1,0 px (0,97),
+  Spitzenhelligkeit 162 (166), Tempo 2,8 % (2,7 %).
+- **Unveraendert:** Beide Regler aus (0 und 0 Grad) ergibt bitgleich das Bild
+  von a23, ebenso der klassische Regler. Standard 180 Grad aendert bei
+  vollem Tempo nur wenige Randsterne (unter 200 von 921 600 Pixeln).
+- Beide Regler stehen in Projekten und in der Preset-Gruppe Sterne.
+- Tests: zwei neue Pruefungen in `tests/run.js` (nur wo die Regler da sind).
+
 ## Stand a23 (27.12.2026): Koordinaten eintragen, automatisch platesolven
 
 Wunsch von Michael: Stehen Koordinaten in der Datei, sollen sie von selbst im
