@@ -851,7 +851,7 @@ uniform float uStreakMode; // 0 = Kometenschweif (klassisch), 1 = filmisch: symm
 uniform float uNearPass;  // 1 = Durchgang der Durchflug-Sterne (eigene Teilchenwolke um die Kamera)
 uniform float uNear;      // Anteil des Sternpuffers, der in diesem Durchgang ein Teilchen stellt (0..1)
 uniform float uNearSeed;  // je Durchgang ein anderer Wuerfel
-uniform float uNearL;     // Tiefe der Schachtel vor der Kamera (Nebelabstand = 1)
+uniform float uNearL;     // Tiefe der Schachtel vor der Kamera (in ln Zoom: 0.21 = 23 % Zoomweg)
 uniform float uNearGain;  // Eigenhelligkeit der nahen Sterne
 uniform float uNearExp;   // Belichtungszeit der nahen Sterne in Sekunden
 uniform float uMaxPoint;  // größte Punktgröße der GPU (Intel meldet z. B. nur 255)
@@ -970,7 +970,7 @@ void main() {
   // Durchflug-Sterne (zweiter Durchgang ueber denselben Sternpuffer): eine
   // eigene Wolke naher Sterne um die Kamera. Jeder Stern des Fotos leiht
   // einem Teilchen Farbe und Groesse; seinen Platz bekommt es per Zufall in
-  // einer Schachtel vor der Kamera (Tiefe uNearL, Nebelabstand = 1). Die
+  // einer Schachtel vor der Kamera (Tiefe uNearL, gemessen in ln Zoom). Die
   // Schachtel wandert mit der Kamera: was vorbei ist, beginnt hinten neu.
   // Die Foto-Sterne selbst bleiben alle an ihrem Platz.
   // Sichtbar wird ein Teilchen erst, wenn es sich im Bild bewegt - im
@@ -985,9 +985,14 @@ void main() {
     float h1 = fract(sin(aPos.x * 41.3 + aPos.y * 289.1 + sd * 1.3) * 15731.743);
     float h2 = fract(sin(aPos.x * 93.9 + aPos.y * 67.3 + sd * 0.7) * 9431.187);
     float h3 = fract(sin(aPos.x * 12.7 + aPos.y * 151.9 + sd * 2.1) * 30211.51);
-    // Weg der Kamera auf den Nebel zu: 0 beim Foto (Zoom 1), 1 am Nebel
-    float uN = 1.0 - 1.0 / max(uZoom, 1e-3);
-    float uN2 = 1.0 - 1.0 / max(uZoom2, 1e-3);
+    // Weg der Kamera: der Logarithmus des Zooms. Gleiches Zoomtempo ergibt
+    // damit ueber den ganzen Flug dasselbe Vorbeiziehen, egal bei welchem
+    // Zoom der Flug beginnt oder endet. (Mit echtem Abstand zur Bildebene,
+    // 1 - 1/Zoom, wuerde die Kamera immer langsamer und die nahen Sterne
+    // verloeren sich in der zweiten Flughaelfte.) Die Schachtel schrumpft
+    // gedanklich mit dem Zoom mit und liegt so immer vor dem Nebel
+    float uN = log(max(uZoom, 1e-3));
+    float uN2 = log(max(uZoom2, 1e-3));
     float dz = fract(h1 - uN / uNearL);
     float delta = max(dz * uNearL, 1e-4);            // Abstand vor der Kamera
     // Seitlich: Schachtel so breit wie das Blickfeld an ihrem hinteren Ende
@@ -1021,19 +1026,18 @@ void main() {
     baseN *= 1.0 + 0.5 * (1.0 - smoothstep(0.08, 0.6, dz));
     float lenN = min(fullN, filmLenMax(baseN));
     float kN = filmStretch(lenN, baseN);
-    // Sichtbarkeit: nur in Bewegung, hinten weich einblenden, ganz vorn und
-    // hinter der Nebelebene ausblenden; sehr lange Striche verlieren sich
+    // Sichtbarkeit: nur in Bewegung, hinten weich einblenden, ganz vorn
+    // ausblenden; sehr lange Striche verlieren sich
     // (Tempo in Bildhoehen je Sekunde - unabhaengig von Verschluss und Bildrate)
     float spN = fullN / uPixelsY / max(uNearExp, 1e-4);
     float wMove = smoothstep(0.054, 0.19, spN);
     float wFar = 1.0 - smoothstep(0.62, 0.97, dz);
     float wNearEnd = smoothstep(0.0, 0.05, dz);
-    float wPlane = 1.0 - smoothstep(0.75, 1.0, delta / max(1.0 - uN, 1e-3));
     float wLong = 1.0 - smoothstep(1.1, 2.7, spN);
     // dasselbe Licht verteilt sich ueber den Weg (wie in einer Kamera); nahe
     // Sterne sind dafuer von sich aus heller
     float dimN = 1.0 / kN;
-    float aN = wMove * wFar * wNearEnd * wPlane * wLong * dimN * uNearGain;
+    float aN = wMove * wFar * wNearEnd * wLong * dimN * uNearGain;
     if (aN <= 0.003) return;
     float lumN = dot(aColor, vec3(0.299, 0.587, 0.114));
     vec3 cNs = aColor;
@@ -6207,9 +6211,9 @@ function animParams(t) {
 
 // Durchflug-Sterne: Teilchenwolke naher Sterne um die Kamera (siehe Stern-
 // Shader, uNearPass). max = Teilchen in der Schachtel bei Regler 100,
-// depth = Tiefe der Schachtel (Nebelabstand = 1), gain = Eigenhelligkeit,
+// depth = Tiefe der Schachtel (in ln Zoom), gain = Eigenhelligkeit,
 // minShutter = kleinster Verschlusswinkel der nahen Sterne (Grad)
-const NEAR_STARS = { max: 3000, passes: 8, depth: 0.16, gain: 0.95, minShutter: 90 };
+const NEAR_STARS = { max: 3000, passes: 8, depth: 0.21, gain: 0.95, minShutter: 90 };
 
 // Größte darstellbare Punktgröße der GPU (einmalig abgefragt): Intel-GPUs
 // melden z. B. nur 255 px - längere Streifen-Sprites würden gekappt

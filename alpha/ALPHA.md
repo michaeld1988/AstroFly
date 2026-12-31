@@ -33,21 +33,23 @@ Abstands vom Fluchtpunkt je Bild. Form: weiche Ellipsen, keine Staebchen.
   ein Punkt. Echte Sternabbilder (Atlas) bleiben unveraendert.
 - **Nahe Sterne (Durchflug)** (`ctlNearStars`, Sterne-Tab, Standard 0 = aus):
   zweiter Zeichendurchgang ueber denselben Sternpuffer (`uNearPass`). Jedes
-  Teilchen sitzt in einer Schachtel vor der Kamera (Tiefe `NEAR_STARS.depth`,
-  Nebelabstand = 1), die mit der Kamera wandert: was vorbei ist, beginnt
-  hinten neu. Perspektive echt (Ort / Abstand), Kameraweg `1 - 1/Zoom`. Der
-  Strich ist der exakte Weg zwischen offenem und geschlossenem Verschluss.
-  Sichtbar nur in Bewegung (Tempo in Bildhoehen je Sekunde, `wMove`), sehr
-  schnelle verlieren sich (`wLong`), hinter der Nebelebene ist Schluss
-  (`wPlane`). Farben von den eigenen Sternen. Die Foto-Sterne bleiben alle an
+  Teilchen sitzt in einer Schachtel vor der Kamera (Tiefe `NEAR_STARS.depth`),
+  die mit der Kamera wandert: was vorbei ist, beginnt hinten neu. Abbildung
+  perspektivisch (Ort / Abstand). Der Kameraweg ist `ln(Zoom)`: gleiches
+  Zoomtempo ergibt ueber den ganzen Flug dasselbe Vorbeiziehen. Mit echtem
+  Abstand zur Bildebene (`1 - 1/Zoom`) wurde die Kamera immer langsamer und
+  die nahen Sterne verloren sich in der zweiten Flughaelfte. Der Strich ist
+  der exakte Weg zwischen offenem und geschlossenem Verschluss. Sichtbar nur
+  in Bewegung (Tempo in Bildhoehen je Sekunde, `wMove`), sehr schnelle
+  verlieren sich (`wLong`). Farben von den eigenen Sternen. Die Foto-Sterne bleiben alle an
   ihrem Platz; im Stand aendert der Regler kein Pixel. Die nahen Sterne
   belichten immer filmisch, mindestens mit 90 Grad (`NEAR_STARS.minShutter`).
 - **Verworfen:** Foto-Sterne selbst nach vorn zu stellen (echte Perspektive
   am Stern). Die schnellen verlassen das Bild sofort, es bleibt fast nichts
   zu sehen, und das Foto verliert Sterne.
 - **Messwerte der Alpha** (Demo, Tempo 100, Regler 50, 180 Grad, gleiche
-  Auswertung wie beim Referenzvideo): Weg je Bild 13,4 px (Referenz 13,6),
-  Strich 6,2 px (8,6), Strich / Weg 0,46 (0,52), quer 1,0 px (0,97),
+  Auswertung wie beim Referenzvideo): Weg je Bild 13,5 px (Referenz 13,6),
+  Strich 6,3 px (8,6), Strich / Weg 0,46 (0,52), quer 0,98 px (0,97),
   Spitzenhelligkeit 162 (166), Tempo 2,8 % (2,7 %).
 - **Unveraendert:** Beide Regler aus (0 und 0 Grad) ergibt bitgleich das Bild
   von a23, ebenso der klassische Regler. Standard 180 Grad aendert bei
