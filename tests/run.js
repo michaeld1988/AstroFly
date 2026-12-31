@@ -50,8 +50,9 @@ async function testChannel(browser, base, channel) {
   page.on("pageerror", (e) => errors.push(e.message));
   // Katalogserver (CDS, GAVO) antworten unter Last mit Fehlerseiten ohne
   // CORS-Header - der Browser meldet das als Konsolenfehler, die App faengt
-  // es ab (Ausweichserver). Das ist kein Fehler der App
-  page.on("console", (m) => { if (m.type() === "error" && !/favicon|ERR_CERT|Failed to load resource|vizier|simbad|uni-heidelberg|esac\.esa/.test(m.text())) errors.push("console: " + m.text().slice(0, 200)); });
+  // es ab (Ausweichserver). Das ist kein Fehler der App. Dasselbe gilt, wenn
+  // ein Katalogserver gar nicht antwortet (Zeitueberschreitung in fetchTapCsv)
+  page.on("console", (m) => { if (m.type() === "error" && !/favicon|ERR_CERT|Failed to load resource|vizier|simbad|uni-heidelberg|esac\.esa|Error: Timeout\s+at fetchTapCsv/.test(m.text())) errors.push("console: " + m.text().slice(0, 200)); });
   await page.addInitScript(() => {
     localStorage.setItem("astrofly-tour-seen", "1");
     localStorage.setItem("astrofly-mode", "pro");
