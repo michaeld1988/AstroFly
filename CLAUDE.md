@@ -294,6 +294,15 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   Ohne Ort wird nach dem Objekt gefragt. Welche Loesung bleibt und wann neu
   geloest wird, regelt `wcsIsCurrent`. Einzelheiten in `alpha/ALPHA.md`
   (Stand a23)
+- **Durchflug-Sterne und filmischer Verschluss (nur Alpha, a24):** Zwei Regler
+  im Sterne-Tab. `ctlShutter` (Standard 180°) streckt schnelle Sterne weich
+  entlang ihres Wegs (`filmStretch`, energieerhaltend), solange der klassische
+  Regler `ctlMblur` auf 0 steht. `ctlNearStars` (Standard 0) legt eine mit der
+  Kamera wandernde Teilchenwolke naher Sterne an (zweiter Durchgang
+  `uNearPass` über denselben Sternpuffer), sichtbar nur in Bewegung. Die
+  Foto-Sterne bleiben unberührt, im Stand ändert sich kein Pixel. Messwerte
+  gegen das Referenzvideo und der verworfene erste Ansatz in `alpha/ALPHA.md`
+  (Stand a24)
 - **XISF (seit v2026-12-28-1 in allen Kanälen):** `decodeXisf` in `app.js` liest
   PixInsights Format direkt (alle Standard-Kompressionen, `vendor/fzstd.js` für
   Zstandard, eigener LZ4-Entpacker). Prüfdateien in `tests/fixtures/xisf/`,

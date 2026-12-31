@@ -85,6 +85,8 @@ const state = {
   starLayers: 0,         // Anzahl diskreter Tiefen-Ebenen (0 = kontinuierlich)
   genStars: 0,           // Anzahl zusätzlich generierter (synthetischer) Sterne
   starPar: 100,          // Stern-Parallaxe in % (Bewegung relativ zum Nebel)
+  nearStars: 0,          // Durchflug: Dichte der nahen Sterne 0..100 (0 = aus)
+  shutter: 180,          // Verschlusswinkel der filmischen Bewegungsunschaerfe in Grad (0 = aus)
   maskStretched: false,  // Sternmaske ist bereits gestreckt -> keine Auto-Streckung
   stretchAmount: 50,     // Intensität der Auto-Streckung 0..100
   twinkle: 25,           // 0..100
@@ -845,6 +847,13 @@ uniform float uAngle2;
 uniform vec2 uCenter2;
 uniform vec2 uTilt2;
 uniform float uStreak;    // Belichtungszeit / dt (0 = keine Streifen)
+uniform float uStreakMode; // 0 = Kometenschweif (klassisch), 1 = filmisch: symmetrischer Strich, Licht verteilt sich
+uniform float uNearPass;  // 1 = Durchgang der Durchflug-Sterne (eigene Teilchenwolke um die Kamera)
+uniform float uNear;      // Anteil des Sternpuffers, der in diesem Durchgang ein Teilchen stellt (0..1)
+uniform float uNearSeed;  // je Durchgang ein anderer Wuerfel
+uniform float uNearL;     // Tiefe der Schachtel vor der Kamera (in ln Zoom: 0.21 = 23 % Zoomweg)
+uniform float uNearGain;  // Eigenhelligkeit der nahen Sterne
+uniform float uNearExp;   // Belichtungszeit der nahen Sterne in Sekunden
 uniform float uMaxPoint;  // größte Punktgröße der GPU (Intel meldet z. B. nur 255)
 uniform float uGaiaAmt;   // Mischung Zufallstiefe -> echte Gaia-Tiefe (0..1)
 uniform float uGaiaOnly;  // 1 = Wissenschafts-Modus: nur Sterne mit Gaia-Tiefe
@@ -882,6 +891,7 @@ out vec3 vColor;
 out float vAlpha;
 out vec2 vDir;    // Streifen-Richtung in Pixeln (normiert)
 out float vLen;   // Streifen-Länge in px
+out float vFilm;  // 1 = filmischer Strich (kein Kometen-Verlauf)
 out float vBase;  // Stern-Durchmesser in px
 out float vSize;  // gl_PointSize (für gl_PointCoord -> px)
 out float vGlow;  // Glanzhof der hellsten Sterne (0..1)
@@ -940,8 +950,110 @@ vec2 spinStar(vec2 p, float second) {
   return uGalAS[best].xy + vec2(c * e.x - s * e.y, s * e.x + c * e.y);
 }
 
+// Filmischer Strich: der runde Stern wird entlang seiner Bewegung gestreckt,
+// so dass seine Ausdehnung der einer Belichtung ueber den Weg len entspricht
+// (Varianz der Glocke + len^2 / 12). Das ergibt weiche Ellipsen statt harter
+// Staebchen. FILM_SG: Breite der Glocke als Anteil des Sprite-Durchmessers
+const float FILM_SG = 0.1;
+float filmStretch(float len, float base) {
+  float sg = max(base * FILM_SG, 1e-3);
+  return sqrt(1.0 + len * len / (12.0 * sg * sg));
+}
+// groesste Strichlaenge, deren gestrecktes Sprite noch in die Punktgroesse der GPU passt
+float filmLenMax(float base) {
+  float km = max((uMaxPoint - 4.0) / max(base, 1e-3), 1.0);
+  return base * FILM_SG * sqrt(12.0 * (km * km - 1.0));
+}
 void main() {
   vFlareW = 0.0;
+  // ------------------------------------------------------------------
+  // Durchflug-Sterne (zweiter Durchgang ueber denselben Sternpuffer): eine
+  // eigene Wolke naher Sterne um die Kamera. Jeder Stern des Fotos leiht
+  // einem Teilchen Farbe und Groesse; seinen Platz bekommt es per Zufall in
+  // einer Schachtel vor der Kamera (Tiefe uNearL, gemessen in ln Zoom). Die
+  // Schachtel wandert mit der Kamera: was vorbei ist, beginnt hinten neu.
+  // Die Foto-Sterne selbst bleiben alle an ihrem Platz.
+  // Sichtbar wird ein Teilchen erst, wenn es sich im Bild bewegt - im
+  // Stand kommen also keine erfundenen Sterne ins Foto.
+  if (uNearPass > 0.5) {
+    vFlareW = 0.0; vGlow = 0.0; vAtlasUv = vec3(-1.0); vPatchHalf = 0.0; vSpike = 0.0; vOrgP = vec4(0.0);
+    vFilm = 1.0; vDir = vec2(1.0, 0.0); vLen = 0.0; vBase = 1.0; vSize = 1.0; vAlpha = 0.0; vColor = vec3(0.0);
+    gl_Position = vec4(4.0, 4.0, 2.0, 1.0); gl_PointSize = 1.0;
+    float sd = uSeed * 17.0 + uNearSeed * 53.0;
+    float hSel = fract(sin(aPos.x * 269.5 + aPos.y * 183.3 + sd) * 24634.6345);
+    if (hSel >= uNear || uStreak <= 0.0 || uMoonMode > 0.5) return;
+    float h1 = fract(sin(aPos.x * 41.3 + aPos.y * 289.1 + sd * 1.3) * 15731.743);
+    float h2 = fract(sin(aPos.x * 93.9 + aPos.y * 67.3 + sd * 0.7) * 9431.187);
+    float h3 = fract(sin(aPos.x * 12.7 + aPos.y * 151.9 + sd * 2.1) * 30211.51);
+    // Weg der Kamera: der Logarithmus des Zooms. Gleiches Zoomtempo ergibt
+    // damit ueber den ganzen Flug dasselbe Vorbeiziehen, egal bei welchem
+    // Zoom der Flug beginnt oder endet. (Mit echtem Abstand zur Bildebene,
+    // 1 - 1/Zoom, wuerde die Kamera immer langsamer und die nahen Sterne
+    // verloeren sich in der zweiten Flughaelfte.) Die Schachtel schrumpft
+    // gedanklich mit dem Zoom mit und liegt so immer vor dem Nebel
+    float uN = log(max(uZoom, 1e-3));
+    float uN2 = log(max(uZoom2, 1e-3));
+    float dz = fract(h1 - uN / uNearL);
+    float delta = max(dz * uNearL, 1e-4);            // Abstand vor der Kamera
+    // Seitlich: Schachtel so breit wie das Blickfeld an ihrem hinteren Ende
+    // (mit Rand, auch fuer gedrehte Kamera); wandert mit der Kamera mit
+    float hb = 0.6 * uNearL / uCover * max(uViewAspect, 1.0);
+    vec2 camLat = uCenter + uTilt;
+    vec2 lat = mod(vec2(h2, h3) * 2.0 * hb - camLat + hb, 2.0 * hb) - hb;
+    // Der Strich ist exakt der Weg waehrend der Belichtung: Ort des Teilchens
+    // bei offenem und bei geschlossenem Verschluss (je eine halbe Belichtung
+    // vor und nach dem Bildzeitpunkt). Eine blosse Hochrechnung der
+    // Geschwindigkeit waere bei nahen Teilchen deutlich zu lang, weil sie
+    // zur Kamera hin immer schneller werden
+    float duE = (uN2 - uN) * uStreak;                         // Kameraweg in der Belichtungszeit
+    vec2 dLatE = ((uCenter2 + uTilt2) - camLat) * uStreak;    // seitlicher Kameraweg
+    float dAngE = (uAngle2 - uAngle) * uStreak;
+    float dA = max(delta + 0.5 * duE, delta * 0.35), dB = max(delta - 0.5 * duE, delta * 0.35);
+    float cA = cos(uAngle - 0.5 * dAngE), sA = sin(uAngle - 0.5 * dAngE);
+    float cB = cos(uAngle + 0.5 * dAngE), sB = sin(uAngle + 0.5 * dAngE);
+    vec2 pA = mat2(cA, sA, -sA, cA) * ((lat + 0.5 * dLatE) * (uCover / dA));
+    vec2 pB = mat2(cB, sB, -sB, cB) * ((lat - 0.5 * dLatE) * (uCover / dB));
+    vec2 clipA = vec2(pA.x * 2.0 / uViewAspect, pA.y * 2.0);
+    vec2 clipB = vec2(pB.x * 2.0 / uViewAspect, pB.y * 2.0);
+    vec2 clipN = 0.5 * (clipA + clipB);
+    vec2 velPxN = (clipB - clipA) * 0.5 * vec2(uPixelsY * uViewAspect, -uPixelsY);
+    float fullN = length(velPxN);
+    // Groesse: etwas groesser als die Foto-Sterne (nah), aber nie ein Ballon
+    float pxN = aSize * 2.0 * uCover * uPixelsY * uStarSize;
+    // (base ist der Sprite-Durchmesser; der sichtbare Kern misst rund ein Viertel davon)
+    float baseN = clamp(pxN * 2.5, 0.0075 * uPixelsY, 0.016 * uPixelsY);
+    // je naeher, desto groesser und weicher (leichte Unschaerfe der Naehe)
+    baseN *= 1.0 + 0.5 * (1.0 - smoothstep(0.08, 0.6, dz));
+    float lenN = min(fullN, filmLenMax(baseN));
+    float kN = filmStretch(lenN, baseN);
+    // Sichtbarkeit: nur in Bewegung, hinten weich einblenden, ganz vorn
+    // ausblenden; sehr lange Striche verlieren sich
+    // (Tempo in Bildhoehen je Sekunde - unabhaengig von Verschluss und Bildrate)
+    float spN = fullN / uPixelsY / max(uNearExp, 1e-4);
+    float wMove = smoothstep(0.054, 0.19, spN);
+    float wFar = 1.0 - smoothstep(0.62, 0.97, dz);
+    float wNearEnd = smoothstep(0.0, 0.05, dz);
+    float wLong = 1.0 - smoothstep(1.1, 2.7, spN);
+    // dasselbe Licht verteilt sich ueber den Weg (wie in einer Kamera); nahe
+    // Sterne sind dafuer von sich aus heller
+    float dimN = 1.0 / kN;
+    float aN = wMove * wFar * wNearEnd * wLong * dimN * uNearGain;
+    if (aN <= 0.003) return;
+    float lumN = dot(aColor, vec3(0.299, 0.587, 0.114));
+    vec3 cNs = aColor;
+    if (uStarSat > 1.0) {
+      float mxN = max(cNs.r, max(cNs.g, cNs.b)) + 1e-5;
+      cNs = pow(cNs / mxN, vec3(1.0 + (uStarSat - 1.0) * 2.0)) * mxN;
+    }
+    vColor = max(mix(vec3(lumN), cNs, min(uStarSat, 1.0)), 0.0) * uStarBright;
+    vAlpha = aN;
+    if (fullN > 1e-4) vDir = velPxN / fullN;
+    vLen = lenN; vBase = baseN;
+    vSize = min(baseN * kN + 4.0, uMaxPoint);
+    gl_PointSize = vSize;
+    gl_Position = vec4(clipN, 0.0, 1.0);
+    return;
+  }
   // Reproduzierbare Zufalls-Tiefe pro Stern; "Neu mischen" ändert den Seed
   float h = fract(sin(aPos.x * 127.1 + aPos.y * 311.7 + uSeed * 17.0) * 43758.5453);
   // Optional in diskrete Ebenen einrasten (gleichmäßig verteilt)
@@ -953,7 +1065,7 @@ void main() {
     // Varyings neutral setzen (undefinierte Varyings sind UB)
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0;
     vAlpha = 0.0; vColor = vec3(0.0); vDir = vec2(1.0, 0.0);
-    vLen = 0.0; vBase = 1.0; vSize = 1.0; vGlow = 0.0;
+    vLen = 0.0; vBase = 1.0; vSize = 1.0; vGlow = 0.0; vFilm = 0.0;
     vAtlasUv = vec3(-1.0); vPatchHalf = 0.0; vSpike = 0.0; vOrgP = vec4(0.0);
     return;
   }
@@ -976,7 +1088,7 @@ void main() {
     gl_Position = vec4(4.0, 4.0, 2.0, 1.0); // außerhalb des Clip-Volumens
     gl_PointSize = 1.0;
     vColor = vec3(0.0); vAlpha = 0.0;
-    vDir = vec2(1.0, 0.0); vLen = 0.0; vBase = 1.0; vSize = 1.0;
+    vDir = vec2(1.0, 0.0); vLen = 0.0; vBase = 1.0; vSize = 1.0; vFilm = 0.0;
     vAtlasUv = vec3(-1.0); vPatchHalf = 0.0; vGlow = 0.0; vSpike = 0.0; vOrgP = vec4(0.0);
     return;
   }
@@ -1104,6 +1216,7 @@ void main() {
   // Exponenten -> die Streifenlänge folgt der echten Geschwindigkeit dieses
   // Sterns (nahe Sterne ziehen lange Striche, ferne bleiben Punkte)
   float len = 0.0;
+  float filmDim = 1.0;
   vec2 dirPx = vec2(1.0, 0.0);
   vec2 clipMid = clip;
   if (uStreak > 0.0) {
@@ -1124,20 +1237,33 @@ void main() {
     // normiert werden, sonst verzerrt ein teilweiser Anlauffaktor die ganze
     // Kapsel-Geometrie (Sterne verschwanden bei mittleren Reglerwerten)
     float rawLen = fullLen * smoothstep(base * 0.4, base * 1.3, fullLen);
+    // Filmisch: der Strich ist genau der Weg waehrend der Belichtung. Unter
+    // einem Pixel bleibt der Stern ein Punkt (kein Subpixel-Flimmern)
+    if (uStreakMode > 0.5) rawLen = fullLen * smoothstep(0.35, 1.6, fullLen);
     // Nie größer werden als die GPU-Punktgröße erlaubt (sonst kappt der
     // Treiber das Sprite und der Sternkopf wird sichtbar "halbiert"),
     // plus 4 px Rand, damit der Kopf nie exakt auf der Sprite-Kante liegt
     len = clamp(rawLen, 0.0, max(uMaxPoint - base - 4.0, 0.0));
+    if (uStreakMode > 0.5) len = min(rawLen, filmLenMax(base));
     if (fullLen > 1e-4) {
       dirPx = velPx / fullLen;
-      // Kometen-Optik: Der Stern bleibt an seiner Position (Kopf), der
-      // Schweif läuft entgegen der Flugrichtung aus -> Sprite nach hinten,
-      // um die SICHTBARE Schweiflänge (nicht die volle Bewegung)
-      clipMid = clip - velClip * 0.5 * (len / fullLen);
+      if (uStreakMode > 0.5) {
+        // Wie in einer Kamera: dasselbe Licht verteilt sich ueber den Weg,
+        // der Strich wird mit der Laenge dunkler statt praesenter (um genau
+        // den Faktor, um den der Stern gestreckt wird).
+        // Der Strich liegt mittig um den Stern (kein Kometenkopf)
+        filmDim = 1.0 / filmStretch(len, base);
+      } else {
+        // Kometen-Optik: Der Stern bleibt an seiner Position (Kopf), der
+        // Schweif läuft entgegen der Flugrichtung aus -> Sprite nach hinten,
+        // um die SICHTBARE Schweiflänge (nicht die volle Bewegung)
+        clipMid = clip - velClip * 0.5 * (len / fullLen);
+      }
     }
   }
   gl_Position = vec4(clipMid, 0.0, 1.0);
   float size = base + min(len + 4.0, uMaxPoint - base);
+  if (uStreakMode > 0.5) size = min(base * filmStretch(len, base) + 4.0, uMaxPoint);
   // Echtes Sternabbild: Sprite auf die Patch-Groesse aufziehen. Sobald ein
   // sichtbarer Streifen entsteht, faellt der Stern auf das prozedurale
   // Sprite zurueck (gestreckte Spikes/Halos wuerden haesslich verschmieren)
@@ -1184,6 +1310,7 @@ void main() {
   gl_PointSize = size;
   vDir = dirPx;
   vLen = len;
+  vFilm = uStreakMode;
   vBase = base;
   vSize = size;
 
@@ -1196,6 +1323,9 @@ void main() {
   // ließ schwache Sterne bei mittleren Reglerwerten unter die
   // Sichtbarkeitsschwelle fallen - der Regler war nicht dosierbar.
   vAlpha *= 1.0 - occ;
+  // Filmischer Strich: Licht ueber die Laenge verteilt; ein echtes
+  // Sternabbild (len = 0) bleibt unveraendert
+  if (len > 0.0) vAlpha *= filmDim;
   // Extinktion: Staub schluckt Blau staerker als Rot - Sterne hinter
   // Nebelschwaden roeten sich (zusaetzlich zur Abdunklung durch die Okklusion)
   vec3 redden = mix(vec3(1.0), vec3(1.0, 0.68, 0.42), clamp(occRaw * uExtinct * 2.0, 0.0, 1.0));
@@ -1240,6 +1370,7 @@ in float vFlareW;
 in vec3 vColor;
 in float vAlpha;
 in vec2 vDir;
+in float vFilm;
 in float vLen;
 in float vBase;
 in float vSize;
@@ -1295,6 +1426,15 @@ vec3 spikeLight(vec2 di) {
   return acc * mix(vec3(0.95, 0.97, 1.06), vec3(1.08, 0.96, 0.86), tint / acc);
 }
 
+// Filmischer Strich: der runde Stern wird entlang seiner Bewegung gestreckt,
+// so dass seine Ausdehnung der einer Belichtung ueber den Weg len entspricht
+// (Varianz der Glocke + len^2 / 12). Das ergibt weiche Ellipsen statt harter
+// Staebchen. FILM_SG: Breite der Glocke als Anteil des Sprite-Durchmessers
+const float FILM_SG = 0.1;
+float filmStretch(float len, float base) {
+  float sg = max(base * FILM_SG, 1e-3);
+  return sqrt(1.0 + len * len / (12.0 * sg * sg));
+}
 void main() {
   if (uFlareSrc > 0.0) {
     // Flare-Quelle: Gauss-Punkt, am Sprite-Rand praktisch null
@@ -1358,6 +1498,8 @@ void main() {
   float across = dot(d, vec2(-vDir.y, vDir.x));
   float da = max(abs(along) - vLen * 0.5, 0.0);
   vec2 q = vec2(da, across) / (vBase * 0.5);
+  // Filmisch: kein Staebchen, sondern der runde Stern weich gestreckt
+  if (vFilm > 0.5) q = vec2(along / filmStretch(vLen, vBase), across) / (vBase * 0.5);
   float r2 = dot(q, q); // 0 Mittellinie .. 1 Rand
   // Weiter Hof der Leitsterne: reicht bis zum Sprite-Rand und laeuft dort
   // weich aus; zusammen mit dem Bloom wirkt ein heller Stern dadurch so
@@ -1375,7 +1517,7 @@ void main() {
   float a = (core + (halo + wide) * fib + rays) * vAlpha;
   // Verlauf entlang des Schweifs: am Kopf (Sternposition, in Flugrichtung
   // vorn) volle Helligkeit, zum Ende hin weich auslaufend
-  if (vLen > 0.5) {
+  if (vLen > 0.5 && vFilm < 0.5) {
     float s = clamp((along + vLen * 0.5) / max(vLen, 1.0), 0.0, 1.0);
     float grad = mix(0.10, 1.0, s * s);
     // Der Kometen-Verlauf blendet erst mit wachsender Streifenlänge ein -
@@ -6067,6 +6209,12 @@ function animParams(t) {
 
 // ---------------------------------------------------------------- Rendering
 
+// Durchflug-Sterne: Teilchenwolke naher Sterne um die Kamera (siehe Stern-
+// Shader, uNearPass). max = Teilchen in der Schachtel bei Regler 100,
+// depth = Tiefe der Schachtel (in ln Zoom), gain = Eigenhelligkeit,
+// minShutter = kleinster Verschlusswinkel der nahen Sterne (Grad)
+const NEAR_STARS = { max: 3000, passes: 8, depth: 0.21, gain: 0.95, minShutter: 90 };
+
 // Größte darstellbare Punktgröße der GPU (einmalig abgefragt): Intel-GPUs
 // melden z. B. nur 255 px - längere Streifen-Sprites würden gekappt
 let _maxPoint = 0;
@@ -7235,7 +7383,16 @@ function render(forcedT) {
     u1f(starProg, "uAngle2", cam2.angle);
     u2f(starProg, "uCenter2", cam2.cx, cam2.cy);
     u2f(starProg, "uTilt2", starTilt2X, starTilt2Y);
-    u1f(starProg, "uStreak", splitBlur ? (shutterSec / 1.5) / dt : 0);
+    // Filmische Bewegungsunschaerfe: Belichtung = Verschlusswinkel / 360 der
+    // Bildzeit des Exports (180 Grad bei 30 fps = 1/60 s). Die Vorschau zeigt
+    // damit, was im exportierten Bild steht. Der klassische Regler (lange
+    // Kometenschweife, ganze Szene) hat Vorrang, solange er aufgedreht ist
+    const filmExp = (state.shutter / 360) / (state.exportFps || 30);
+    const filmBlur = shutterSec === 0 && filmExp > 0;
+    const streakU = splitBlur ? (shutterSec / 1.5) / dt : filmBlur ? filmExp / dt : 0;
+    u1f(starProg, "uStreak", streakU);
+    u1f(starProg, "uStreakMode", !splitBlur && filmBlur ? 1 : 0);
+    u1f(starProg, "uNearPass", 0);
     u1f(starProg, "uExtinct", state.extinct / 100);
     u1f(starProg, "uHazeS", (state.haze / 100) * 0.85);
     u1f(starProg, "uMaxPoint", maxPointSize());
@@ -7285,6 +7442,29 @@ function render(forcedT) {
     u1f(starProg, "uAngleF", cam.angle);
     u1f(starProg, "uFlareSrc", 0);
     gl.drawArrays(gl.POINTS, 0, state.starCount);
+    // Durchflug-Sterne: derselbe Sternpuffer noch einmal als Teilchenwolke um
+    // die Kamera. Die Dichte haengt nicht davon ab, wie viele Sterne das Foto
+    // hat: bei wenigen Sternen laufen mehrere Durchgaenge mit anderem Wuerfel
+    if (state.nearStars > 0 && state.starCount > 0) {
+      const want = (state.nearStars / 100) * NEAR_STARS.max;
+      const passes = Math.min(NEAR_STARS.passes, Math.max(1, Math.ceil(want / state.starCount)));
+      // Die nahen Sterne belichten immer filmisch, auch wenn der klassische
+      // Regler aufgedreht ist (dessen lange Belichtung liesse sie zu Faeden
+      // werden). Ganz ohne Verschluss wuerden sie ruckeln: mindestens 90 Grad
+      const nearExp = (Math.max(state.shutter, NEAR_STARS.minShutter) / 360) / (state.exportFps || 30);
+      u1f(starProg, "uStreak", nearExp / dt);
+      u1f(starProg, "uNearExp", nearExp);
+      u1f(starProg, "uNearPass", 1);
+      u1f(starProg, "uNear", Math.min(1, want / (passes * state.starCount)));
+      u1f(starProg, "uNearL", NEAR_STARS.depth);
+      u1f(starProg, "uNearGain", NEAR_STARS.gain);
+      for (let i = 0; i < passes; i++) {
+        u1f(starProg, "uNearSeed", i + 1);
+        gl.drawArrays(gl.POINTS, 0, state.starCount);
+      }
+      u1f(starProg, "uNearPass", 0);
+      u1f(starProg, "uStreak", streakU);
+    }
     if (flareOn) {
       // Quelle der anamorphen Flares: dieselben Sterne noch einmal als
       // weiche Punkte auf das Raster der Streifen (Gewicht nach Rang)
@@ -7875,6 +8055,8 @@ bindSlider("ctlSaturation", "outSaturation", "saturation", asInt);
 bindSlider("ctlClarity", "outClarity", "clarity", asInt);
 bindSlider("ctlStructure", "outStructure", "structure", asInt);
 const asDeg = (v) => v + "°";
+bindSlider("ctlNearStars", "outNearStars", "nearStars", asInt);
+bindSlider("ctlShutter", "outShutter", "shutter", asDeg);
 bindSlider("ctlH2Sat", "outH2Sat", "h2Sat", asPct);
 bindSlider("ctlH2Hue", "outH2Hue", "h2Hue", asDeg);
 bindSlider("ctlO3Sat", "outO3Sat", "o3Sat", asPct);
@@ -8299,7 +8481,7 @@ const SIMPLE_DEFAULTS = {
   ctlTiltY: 0, ctlSwayAmp: 0, ctlSwayTempo: 40, ctlSwayDir: 0, ctlSwayRandom: 0,
   ctlTiltRamp: 0, ctlTiltRampDir: 0, ctlFade: 0, ctlDriftDir: 90,
   ctlSpinSpeed: 0, ctlSpinDiff: 40,
-  ctlSpread: 70, ctlStarDist: 55, ctlLayers: 0, ctlStarPar: 100,
+  ctlSpread: 70, ctlStarDist: 55, ctlLayers: 0, ctlStarPar: 100, ctlNearStars: 0, ctlShutter: 180,
   ctlTwinkle: 25, ctlTwinkleSpeed: 100, ctlStarSize: 100, ctlStarBright: 100,
   ctlStarSat: 100, ctlGenStars: 0, ctlStarCull: 0, ctlDolly: 0, ctlZoomDrift: 30,
   ctlHazeTint: 0, ctlExtinct: 0, ctlRelight: 0,
@@ -10719,7 +10901,7 @@ const USER_PRESET_GROUPS = {
     "ctlSwayTempo", "ctlSwayDir", "ctlSwayRandom", "ctlTiltRamp",
     "ctlTiltRampDir", "ctlFade", "ctlDuration", "ctlLoop", "ctlReverse", "ctlDolly", "ctlZoomDrift", "ctlSpinSpeed",
     "ctlSpinDiff", "ctlSpinStars", "ctlGal3d", "ctlGalSat", "ctlGal3dAmt", "ctlGalStars", "ctlGalGlow"],
-  stars: ["ctlSpread", "ctlStarDist", "ctlLayers", "ctlStarPar", "ctlTwinkle",
+  stars: ["ctlSpread", "ctlStarDist", "ctlLayers", "ctlStarPar", "ctlNearStars", "ctlShutter", "ctlTwinkle",
     "ctlTwinkleSpeed", "ctlStarSize", "ctlStarBright", "ctlStarSat",
     "ctlGenStars", "ctlOcclude", "ctlStarCull", "ctlAnchor", "ctlAiry",
     "ctlSpikes", "ctlSpikeArms", "ctlSpikeRot", "ctlOrganic"],
