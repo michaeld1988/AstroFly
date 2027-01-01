@@ -11,6 +11,32 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a26 (01.01.2027): nahe Sterne sind immer da
+
+Rueckmeldung von Michael: Bei weichem Anfahren und Abbremsen blendeten die
+zusaetzlichen Sterne am Anfang und Ende ein und aus. Das wirkte kuenstlich.
+Im Referenzvideo sind sie die ganze Zeit da und stehen am Anfang und Ende
+nur fast still. Entscheidung: Ein- und Ausblenden entfernen.
+
+- Die Sichtbarkeit haengt nur noch an der Lage des Teilchens, nie am Tempo
+  der Kamera (`wMove` und `camV` sind weg). Steht die Kamera, stehen die
+  nahen Sterne als ruhige Punkte im Bild. Das erste und letzte Bild eines
+  Flugs enthaelt damit hinzugefuegte Sterne; bei Regler 0 bleibt alles
+  unberuehrt.
+- Damit sie im Stand nicht wie gleich helle Punkte ueber dem Foto liegen,
+  faellt die Helligkeit mit der Entfernung wie bei echten Sternen
+  (`wFar`: 1 / Abstand^2 ab 42 % der Schachteltiefe, ganz hinten auf null)
+  und ferne Teilchen sind kleiner. Ergebnis: wenige nahe helle, viele ferne
+  schwache, die sich ins Sternfeld des Fotos fuegen.
+- Nur extrem schnelle Striche verlieren sich weiter (`wLong`).
+- **Messwerte** (Demo, Tempo 100, Regler 50, 180 Grad, `gain` 1,05): Weg je
+  Bild 16,4 px (Referenz 13,6), Strich 6,8 px (8,6), Strich / Weg 0,43
+  (0,52), quer 1,01 px (0,97), Spitzenhelligkeit 157 (166), rund 21
+  verfolgte schnelle Sterne je Bild (Referenz 25 bis 30).
+- Test: Im Stand muessen die nahen Sterne da sein (nur aufhellend, mindestens
+  40 % der aufgehellten Flaeche im Flug, dort sind sie gestreckt); die
+  fruehere Pruefung "im Stand kein Pixel" gilt nicht mehr.
+
 ## Stand a25 (31.12.2026): nahe Sterne bei jedem Flugtempo gleich viele
 
 Beim Standardtempo 40 zeigte a24 nur einen Bruchteil der nahen Sterne von
