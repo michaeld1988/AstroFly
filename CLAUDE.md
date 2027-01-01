@@ -299,11 +299,12 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   entlang ihres Wegs (`filmStretch`, energieerhaltend), solange der klassische
   Regler `ctlMblur` auf 0 steht. `ctlNearStars` (Standard 0) legt eine mit der
   Kamera wandernde Teilchenwolke naher Sterne an (zweiter Durchgang
-  `uNearPass` über denselben Sternpuffer), sichtbar nur in Bewegung und bei
-  jedem Flugtempo gleich viele (Sichtbarkeit relativ zum Kameratempo, a25).
-  Die Foto-Sterne bleiben unberührt, im Stand ändert sich kein Pixel.
-  Messwerte gegen das Referenzvideo und der verworfene erste Ansatz in
-  `alpha/ALPHA.md` (Stand a24, a25)
+  `uNearPass` über denselben Sternpuffer). Seit a26 sind sie immer da und
+  bewegen sich nur mit der Kamera (kein Ein- oder Ausblenden mit dem
+  Flugtempo, Michaels Entscheidung); Helligkeit und Größe fallen mit der
+  Entfernung. Die Foto-Sterne bleiben unberührt, bei Regler 0 ändert sich
+  nichts. Messwerte gegen das Referenzvideo und verworfene Ansätze in
+  `alpha/ALPHA.md` (Stand a24 bis a26)
 - **XISF (seit v2026-12-28-1 in allen Kanälen):** `decodeXisf` in `app.js` liest
   PixInsights Format direkt (alle Standard-Kompressionen, `vendor/fzstd.js` für
   Zstandard, eigener LZ4-Entpacker). Prüfdateien in `tests/fixtures/xisf/`,

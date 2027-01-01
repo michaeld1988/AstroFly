@@ -973,8 +973,8 @@ void main() {
   // einer Schachtel vor der Kamera (Tiefe uNearL, gemessen in ln Zoom). Die
   // Schachtel wandert mit der Kamera: was vorbei ist, beginnt hinten neu.
   // Die Foto-Sterne selbst bleiben alle an ihrem Platz.
-  // Sichtbar wird ein Teilchen erst, wenn es sich im Bild bewegt - im
-  // Stand kommen also keine erfundenen Sterne ins Foto.
+  // Die Teilchen sind immer da (auch im Stand, dann als ruhige Punkte): sie
+  // sind hinzugefuegt und stehen nicht im Foto. Regler 0 = keine.
   if (uNearPass > 0.5) {
     vFlareW = 0.0; vGlow = 0.0; vAtlasUv = vec3(-1.0); vPatchHalf = 0.0; vSpike = 0.0; vOrgP = vec4(0.0);
     vFilm = 1.0; vDir = vec2(1.0, 0.0); vLen = 0.0; vBase = 1.0; vSize = 1.0; vAlpha = 0.0; vColor = vec3(0.0);
@@ -1024,27 +1024,29 @@ void main() {
     float baseN = clamp(pxN * 2.5, 0.0075 * uPixelsY, 0.016 * uPixelsY);
     // je naeher, desto groesser und weicher (leichte Unschaerfe der Naehe)
     baseN *= 1.0 + 0.5 * (1.0 - smoothstep(0.08, 0.6, dz));
+    // ferne Teilchen sind kleiner, so wie die kleinen Sterne des Fotos
+    baseN *= mix(1.0, 0.6, smoothstep(0.35, 1.0, dz));
     float lenN = min(fullN, filmLenMax(baseN));
     float kN = filmStretch(lenN, baseN);
-    // Sichtbarkeit: nur in Bewegung, hinten weich einblenden, ganz vorn
-    // ausblenden; sehr lange Striche verlieren sich
+    // Sichtbarkeit haengt nur an der Lage des Teilchens, nie am Tempo der
+    // Kamera: Die nahen Sterne sind immer da und bewegen sich bloss mit ihr
+    // (steht sie, stehen sie als ruhige Punkte im Bild). Ein Ein- und
+    // Ausblenden mit dem Flugtempo wirkte bei weichem Anfahren und Abbremsen
+    // kuenstlich. Hinten blenden sie mit der Entfernung weich ein, ganz vorn
+    // aus; nur extrem schnelle Striche verlieren sich
     // (Tempo in Bildhoehen je Sekunde - unabhaengig von Verschluss und Bildrate)
     float spN = fullN / uPixelsY / max(uNearExp, 1e-4);
-    // Gemessen wird am Tempo der Kamera selbst (vorwaerts, seitlich, Drehung):
-    // Welche Teilchen sich zeigen, ist damit eine Frage ihrer Lage und bei
-    // jedem Flugtempo gleich - ein ruhiger Flug hat gleich viele nahe Sterne
-    // wie ein schneller, sie ziehen nur ruhiger vorbei. Nahe der Flugachse
-    // und weit hinten bewegt sich wenig: dort bleibt das Motiv frei. Steht
-    // die Kamera (fast), blendet die ganze Wolke aus
-    float camV = (abs(duE) + length(dLatE) * uCover + abs(dAngE) * 0.3) / max(uNearExp, 1e-4);
-    float wMove = smoothstep(0.6 * camV, 2.1 * camV, spN) * smoothstep(0.01, 0.03, camV);
-    float wFar = 1.0 - smoothstep(0.62, 0.97, dz);
+    // Helligkeit nach Entfernung wie bei echten Sternen (Licht ~ 1 / Abstand^2):
+    // wenige nahe helle, viele ferne schwache. Im Stand fuegen sie sich so ins
+    // Sternfeld des Fotos, statt wie gleich helle Punkte darueber zu liegen.
+    // Ganz hinten laufen sie auf null aus (kein Sprung beim Neubeginn)
+    float wFar = min(1.0, pow(0.42 / max(dz, 1e-3), 2.0)) * (1.0 - smoothstep(0.85, 1.0, dz));
     float wNearEnd = smoothstep(0.0, 0.05, dz);
     float wLong = 1.0 - smoothstep(1.1, 2.7, spN);
     // dasselbe Licht verteilt sich ueber den Weg (wie in einer Kamera); nahe
     // Sterne sind dafuer von sich aus heller
     float dimN = 1.0 / kN;
-    float aN = wMove * wFar * wNearEnd * wLong * dimN * uNearGain;
+    float aN = wFar * wNearEnd * wLong * dimN * uNearGain;
     if (aN <= 0.003) return;
     float lumN = dot(aColor, vec3(0.299, 0.587, 0.114));
     vec3 cNs = aColor;
@@ -6220,7 +6222,7 @@ function animParams(t) {
 // Shader, uNearPass). max = Teilchen in der Schachtel bei Regler 100,
 // depth = Tiefe der Schachtel (in ln Zoom), gain = Eigenhelligkeit,
 // minShutter = kleinster Verschlusswinkel der nahen Sterne (Grad)
-const NEAR_STARS = { max: 3000, passes: 8, depth: 0.21, gain: 0.95, minShutter: 90 };
+const NEAR_STARS = { max: 3000, passes: 8, depth: 0.21, gain: 1.05, minShutter: 90 };
 
 // Größte darstellbare Punktgröße der GPU (einmalig abgefragt): Intel-GPUs
 // melden z. B. nur 255 px - längere Streifen-Sprites würden gekappt
