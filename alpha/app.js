@@ -119,6 +119,7 @@ const state = {
   obj3d: true,           // Wolken-Objekte (Tiefen-Engine v3): Objekte ueber einer Membran, Gitter-Rendering
   objSep: 70,            // Objekt-Trennung 0..100 (0 = weiches Relief, 100 = starre Objekte)
   objDust: 50,           // Dunkelwolken: Abstand vor dem Leuchten 0..100
+  objRelief: 60,         // Relief: Staubgebiete treten aus dem Leuchten hervor 0..100 (0 = aus)
   stereo: "off",         // Stereo-Export: off | sbs | anaglyph
   eyeSep: 50,            // Augenabstand 0..100
   scenarioOn: false,     // Szenario-Flug: Kamera fliegt die Wegpunkte ab
@@ -6329,13 +6330,17 @@ const OBJ_DUST_SHIFT = 0.03; // groesste Verschiebung einer Dunkelwolke gegen ih
 const OBJ_K_DARK = 0.85;   // erlaubte Dehnung in leeren Zonen (Faktor 1 +- k)
 const OBJ_K_LIT = 0.22;    // ... und auf hellem, detailreichem Inhalt
 const OBJ_DUST_SCALE = 0.10; // so breit darf eine Dunkelwolke sein (Anteil der Bildhoehe)
+const OBJ_RELIEF_SCALES = [0.012, 0.025, 0.045]; // Huellen, die Staub ueberbruecken (Radius, Anteil der Bildhoehe)
+const OBJ_RELIEF_SHIFT = 0.03;  // groesste Verschiebung eines Staubgebiets gegen fernes Leuchten (Anteil der Bildhoehe, Regler 100)
+const OBJ_RELIEF_RIM = 0.012;   // so weit reicht das Plateau ueber den Staub hinaus (sein heller Saum bleibt bei ihm)
+const OBJ_RELIEF_SOFT = 0.02;   // Breite der weichen Flanke des Plateaus
 const OBJ_SEAM = 3.5;      // so viele Texel beiderseits der Naht bleibt das Objektlicht aus (deckt eine Gitterzelle)
 let objSeg = null;         // { w, h, isle, blob, nIsle, nBlob, bg, L, mat, tex, flip }
 let texObjBg = null, texObjF = null, texObjU = null;
 let objFieldRaw = null, objFieldSig = "", objTimer = 0, objMesh = null, fbLay = null;
 
-function objSegSig() { return (state.flipH ? "h" : "") + (state.flipV ? "v" : ""); }
-function objFieldSignature() { return state.objSep + "|" + state.objDust + "|" + depthFlightSig(); }
+function objSegSig() { return (state.flipH ? "h" : "") + (state.flipV ? "v" : "") + (state.objRelief > 0 ? "r" : ""); }
+function objFieldSignature() { return state.objSep + "|" + state.objDust + "|" + state.objRelief + "|" + depthFlightSig(); }
 
 function blurRgb(rgb, w, h, r, passes) {
   const n = w * h, a = new Float32Array(n), b = new Float32Array(n);
@@ -6493,6 +6498,83 @@ function objComponents(inside, w, h, minArea) {
     if (qt < minArea) { for (let k = 0; k < qt; k++) { lab[queue[k]] = 0; inside[queue[k]] = 0; } cnt--; }
   }
   return { lab, cnt };
+}
+
+/**
+ * Relief (ohne Ebenen, ohne Fuellung): Staubgebiete als Plateau fuer das
+ * Tiefenfeld (1 = Staub samt hellem Saum, weich auslaufend). Staub ist, was
+ * deutlich unter der oberen Huelle der Helligkeit liegt (morphologisches
+ * Schliessen in mehreren Groessen), waehrend die Huelle klar ueber dem Himmel
+ * steht: rundum von Hellerem eingefasst. Dunkler Himmel neben dem Nebel und
+ * breite Buchten fallen von selbst heraus. skip: Zonen der grossen
+ * Dunkelwolken (sie haben ihre eigene Ebene). Rueckgabe: Karte oder null
+ */
+function objReliefMap(L, w, h, skip) {
+  const n = w * h, a = new Float32Array(n), b = new Float32Array(n);
+  const sm = (p, q, x) => { const t = Math.min(1, Math.max(0, (x - p) / (q - p))); return t * t * (3 - 2 * t); };
+  const Lo = openChannel(L, w, h, Math.max(2, Math.round(w * 0.004)));
+  boxBlurH(Lo, a, w, h, 1); boxBlurV(a, Lo, w, h, 1);
+  const sorted = Float32Array.from(Lo).sort();
+  const lo = sorted[Math.floor(n * 0.05)], hi = sorted[Math.floor(n * 0.995)], rg = Math.max(1e-3, hi - lo);
+  const best = new Float32Array(n);
+  for (const sc of OBJ_RELIEF_SCALES) {
+    const r = Math.max(2, Math.round(h * sc));
+    for (let y = 0; y < h; y++) runMinMax(Lo, a, w, y * w, 1, r, true);
+    for (let x = 0; x < w; x++) runMinMax(a, b, h, x, w, r, true);
+    for (let y = 0; y < h; y++) runMinMax(b, a, w, y * w, 1, r, false);
+    for (let x = 0; x < w; x++) runMinMax(a, b, h, x, w, r, false);
+    const rb = Math.max(1, Math.round(r * 0.35));
+    boxBlurH(b, a, w, h, rb); boxBlurV(a, b, w, h, rb);
+    for (let i = 0; i < n; i++) {
+      const cl = Math.max(b[i], Lo[i]);
+      const v = sm(0.16, 0.38, 1 - Lo[i] / Math.max(cl, 1e-4)) * sm(lo + 0.10 * rg, lo + 0.24 * rg, cl);
+      if (v > best[i]) best[i] = v;
+    }
+  }
+  // Vom klaren Kern bis an die Silhouette wachsen
+  const inside = new Uint8Array(n), queue = new Int32Array(n);
+  let qh = 0, qt = 0;
+  for (let i = 0; i < n; i++) if (best[i] > 0.55 && !(skip && skip[i])) { inside[i] = 1; queue[qt++] = i; }
+  const ok = (j) => !inside[j] && best[j] > 0.3 && !(skip && skip[j]);
+  while (qh < qt) {
+    const i = queue[qh++], x = i % w;
+    if (x > 0 && ok(i - 1)) { inside[i - 1] = 1; queue[qt++] = i - 1; }
+    if (x < w - 1 && ok(i + 1)) { inside[i + 1] = 1; queue[qt++] = i + 1; }
+    if (i >= w && ok(i - w)) { inside[i - w] = 1; queue[qt++] = i - w; }
+    if (i < n - w && ok(i + w)) { inside[i + w] = 1; queue[qt++] = i + w; }
+  }
+  let S = null;
+  if (qt) {
+    // Zu kleine, zu grosse, kaum ausgepraegte und am Bildrand haengende Gebiete verwerfen
+    const cc = objComponents(inside, w, h, n * 0.00015);
+    const ar = new Float64Array(cc.cnt + 1), co = new Float64Array(cc.cnt + 1), bd = new Float64Array(cc.cnt + 1);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x, k = cc.lab[i];
+        if (!k) continue;
+        ar[k]++;
+        if (best[i] > 0.55) co[k]++;
+        if (x === 0 || y === 0 || x === w - 1 || y === h - 1) bd[k]++;
+      }
+    }
+    let left = 0;
+    for (let i = 0; i < n; i++) {
+      const k = cc.lab[i];
+      if (!k) continue;
+      if (ar[k] > n * 0.08 || co[k] < Math.max(6, 0.08 * ar[k]) || bd[k] > 0.5 * Math.sqrt(ar[k])) inside[i] = 0;
+      else left++;
+    }
+    if (left) {
+      // Plateau: Staub samt Saum (quadratisch geweitet), dann weich auslaufend
+      S = new Float32Array(n);
+      for (let i = 0; i < n; i++) a[i] = inside[i];
+      const rr = Math.max(2, Math.round(h * OBJ_RELIEF_RIM)), rs = Math.max(1, Math.round(h * OBJ_RELIEF_SOFT / 2));
+      for (let y = 0; y < h; y++) runMinMax(a, b, w, y * w, 1, rr, true);
+      for (let x = 0; x < w; x++) runMinMax(b, S, h, x, w, rr, true);
+      for (let p = 0; p < 3; p++) { boxBlurH(S, a, w, h, rs); boxBlurV(a, S, w, h, rs); }
+    }
+  }
+  return S;
 }
 
 /**
@@ -6694,6 +6776,8 @@ function buildObjSeg() {
   // 0) Dunkelwolken im Vordergrund herausloesen: ab hier arbeitet die
   // Zerlegung auf dem entstaubten Bild (hinter dem Staub steht glattes Leuchten)
   const dust = objFindDust(rgb, L, w, h);
+  // Relief: Karten aus dem unveraenderten Bild (grosse Dunkelwolken haben ihre eigene Ebene)
+  const relief = state.objRelief > 0 ? objReliefMap(L, w, h, dust ? dust.zone : null) : null;
   if (dust) {
     for (let i = 0; i < n; i++) {
       const m = dust.zm[i];
@@ -6876,7 +6960,7 @@ function buildObjSeg() {
     const t = Math.min(1, Math.max(0, (dist[i] - OBJ_SEAM) / 2.5));
     mat[i] = t * t * (3 - 2 * t);
   }
-  objSeg = { w, h, isle, blob: B.out, nIsle, nBlob: B.cnt, bg, L, mat, dust, tex: texColor, flip: objSegSig() };
+  objSeg = { w, h, isle, blob: B.out, nIsle, nBlob: B.cnt, bg, L, mat, dust, relief, tex: texColor, flip: objSegSig() };
   const f4 = new Float32Array(n * 4);
   for (let i = 0, j = 0; i < n; i++, j += 4) { f4[j] = bg[i * 3]; f4[j + 1] = bg[i * 3 + 1]; f4[j + 2] = bg[i * 3 + 2]; f4[j + 3] = 1; }
   if (texObjBg) gl.deleteTexture(texObjBg);
@@ -6966,6 +7050,15 @@ function buildObjField() {
   const G = depthFlightGain();
   let gMax = 0;
   for (let k = 0; k <= DEPTH_GAIN_N; k++) gMax = Math.max(gMax, G[k]);
+  // Relief: Staubgebiete treten als Plateau hervor (sie liegen vor dem
+  // Leuchten, das sie verdecken). Eine durchgehende Flaeche, keine Ebenen:
+  // nichts wird aufgedeckt, nichts muss gefuellt werden. Die Dehnungsgrenze
+  // darunter gilt unveraendert - das Plateau laeuft nur so steil aus, wie
+  // der Inhalt es vertraegt
+  if (objSeg.relief && state.objRelief > 0) {
+    const popR = (state.objRelief / 100) * Math.min(0.5, OBJ_RELIEF_SHIFT / Math.max(1e-4, gMax));
+    for (let i = 0; i < n; i++) F[i] += popR * objSeg.relief[i];
+  }
   if (gMax > 1e-5) {
     const tmp = new Float32Array(n);
     const rc = Math.max(1, Math.round(h * 0.004));
@@ -8054,6 +8147,7 @@ $("ctlTitleCard").addEventListener("change", () => { state.titleCard = $("ctlTit
 $("ctlObj3d").addEventListener("change", () => { state.obj3d = $("ctlObj3d").checked; requestRender(); });
 bindSlider("ctlObjSep", "outObjSep", "objSep", asInt);
 bindSlider("ctlObjDust", "outObjDust", "objDust", asInt);
+bindSlider("ctlObjRelief", "outObjRelief", "objRelief", asInt);
 $("ctlStereo").addEventListener("change", () => { state.stereo = $("ctlStereo").value; });
 bindSlider("ctlEyeSep", "outEyeSep", "eyeSep", asInt);
 bindSlider("ctlExposure", "outExposure", "exposure", asInt);
@@ -10905,7 +10999,7 @@ async function loadFile(which, file, preDecoded) {
 const USER_PRESET_GROUPS = {
   camera: ["ctlFlightMode", "ctlDriftDir", "ctlZoom", "ctlSpeed", "ctlEase",
     "ctlEaseMode", "ctlParallax", "ctlDepthBoost", "ctlVol", "ctlVolSpread",
-    "ctlVolDust", "ctlObj3d", "ctlObjSep", "ctlObjDust", "ctlRotation", "ctlOrient",
+    "ctlVolDust", "ctlObj3d", "ctlObjSep", "ctlObjDust", "ctlObjRelief", "ctlRotation", "ctlOrient",
     "ctlFrameX", "ctlFrameY", "ctlTiltX", "ctlTiltY", "ctlSwayAmp",
     "ctlSwayTempo", "ctlSwayDir", "ctlSwayRandom", "ctlTiltRamp",
     "ctlTiltRampDir", "ctlFade", "ctlDuration", "ctlLoop", "ctlReverse", "ctlDolly", "ctlZoomDrift", "ctlSpinSpeed",
@@ -13400,7 +13494,7 @@ function diagnosticReport() {
       " | Galaxien: " + (state.galaxies || []).length + " | Flugplan: " + (state.scenarioOn ? state.waypoints.length + " Wegpunkte" : "aus"),
     "Format: " + state.aspectName + " | Dauer: " + state.duration + " s | Export: " + $("ctlRes").value + "p " + (state.exportFps || 30) + " fps" +
       " | Export-Farbe: " + (lastExportColor || "noch kein Export"),
-    "Tiefe: " + (state.obj3d ? "Wolken-Objekte" + (objSeg ? " (" + objSeg.w + "x" + objSeg.h + ", " + (objSeg.nIsle - 1) + " Inseln, " + objSeg.nBlob + " Klumpen, " + (objSeg.dust ? objSeg.dust.nDust - 1 : 0) + " Dunkelwolken)" : " (nicht aufgebaut)") + ", Trennung " + state.objSep + ", Staub " + state.objDust : (state.vol ? "volumetrisch" : "klassisch")) +
+    "Tiefe: " + (state.obj3d ? "Wolken-Objekte" + (objSeg ? " (" + objSeg.w + "x" + objSeg.h + ", " + (objSeg.nIsle - 1) + " Inseln, " + objSeg.nBlob + " Klumpen, " + (objSeg.dust ? objSeg.dust.nDust - 1 : 0) + " Dunkelwolken)" : " (nicht aufgebaut)") + ", Trennung " + state.objSep + ", Staub " + state.objDust + ", Relief " + state.objRelief : (state.vol ? "volumetrisch" : "klassisch")) +
       " | Karte: " + (state.aiDepth ? "KI" : state.customDepth ? "eigene" : "automatisch"),
     "Stil: " + buildStyleCode(),
     "Letzter Fehler: " + (lastAppError || "keiner"),

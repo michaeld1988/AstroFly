@@ -11,6 +11,66 @@ Die App ist hier als PWA installierbar (Manifest + Service Worker) und
 laeuft nach dem ersten Laden auch offline; nur Katalogabfragen (Gaia,
 SIMBAD) brauchen das Netz.
 
+## Stand a27 (02.01.2027): Relief im Nebel
+
+Wunsch von Michael nach zwei Referenzvideos (Nebel mit sichtbarem Relief):
+so einen 3D-Effekt im Gas, aber ohne Verzerrung. Sein Vorschlag: ein Relief
+erstellen und es maskieren.
+
+**Was jetzt drin ist.** Regler "Relief" bei den Wolken-Objekten
+(`ctlObjRelief`, Standard 60, 0 = aus). `objReliefMap` sucht Staubgebiete,
+die rundum von hellerem Nebel eingefasst sind: Die obere Huelle der
+Helligkeit (morphologisches Schliessen mit 1,2 / 2,5 / 4,5 % der Bildhoehe)
+ueberbrueckt nur, was schmaler ist als ihr doppelter Radius und auf allen
+Seiten Licht hat. Staub ist, was deutlich darunter liegt. Die Gebiete
+werden samt hellem Saum zu einem Plateau geweitet (`OBJ_RELIEF_RIM`), das
+weich auslaeuft (`OBJ_RELIEF_SOFT`), und in `buildObjField` auf das
+Tiefenfeld gelegt. Hoehe: bei Regler 100 wandert ein Staubgebiet hoechstens
+3 % der Bildhoehe gegen fernes Leuchten (`OBJ_RELIEF_SHIFT`), an den Flug
+gebunden wie der Staub-Abstand. Danach greift die unveraenderte
+Dehnungsgrenze (`objEnvelope`): Das Plateau faellt nur so steil ab, wie der
+Inhalt es vertraegt. Zonen der grossen Dunkelwolken bleiben aussen vor, sie
+haben ihre eigene Ebene.
+
+- Eine durchgehende Flaeche: nichts wird ausgeschnitten, nichts aufgedeckt,
+  nichts gefuellt. Das Ruhebild bleibt das Foto.
+- Relief 0 ist pixelgleich zur a26 (Demo, Orbit, drei Zeitpunkte, groesste
+  Abweichung 0).
+- Die Zerlegung wird nur neu gebaut, wenn das Relief zwischen 0 und > 0
+  wechselt; sonst nur das schnelle Tiefenfeld.
+
+**Messung gegen die Vorlage.** Ein Bild aus dem Referenzvideo, Orbit-Flug,
+zwei gegenueberliegende Phasen: Die dunkle Globule wandert gegen den hellen
+Knoten um 3,3 % der Bildhoehe, schon ohne Relief. In der Vorlage sind es
+rund 3 %. Die grossraeumige Tiefenbewegung war also bereits gleich stark.
+Mit Relief 60 sind es 3,8 %, mit 100 3,9 %; der Zugewinn liegt oertlich bei
+den Staubgebieten.
+
+**Verworfen (nicht wieder versuchen, ohne die Fuellung zu loesen).**
+
+1. Feine Staubbahnen als Gitter-Ebene wie die grossen Dunkelwolken
+   (Bewegungsfreiheit je Rand, gespiegelte Fuellung): gestreckte Streifen,
+   kantige Fuellflaechen, ein dunkler Keil an einer Zonengrenze.
+2. Feine Staubbahnen als STARRE Schattenschichten (je Schicht eine ebene
+   Platte, Fuellung aus der oberen Huelle je Farbkanal, Versatz an die
+   Breite gebunden): keine Dehnung mehr, aber sobald der Staub mehr als
+   etwa seine halbe Breite wandert, liegt die Fuellung als glatte Flaeche
+   ohne Zeichnung frei. Sauber nur bei so kleinem Versatz, dass man ihn
+   kaum sieht. Der Versuch liegt als Patch nur im Arbeitsverzeichnis der
+   Sitzung, nicht im Repo.
+3. Dehnungsgrenze nach Zeichnung lockern (strukturloses helles Leuchten
+   darf sich staerker neigen): brachte kaum mehr Bewegung (3,9 gegen
+   4,0 %), die Karte der Zeichnung folgt vor allem dem Bildrauschen.
+
+Grundsatz dahinter: Soll sich der Umriss einer Staubbahn gegen das Leuchten
+direkt daneben bewegen, muss entweder etwas aufgedeckt werden (Fuellung)
+oder das helle Umfeld sich dehnen. Beides faellt auf. Ohne Fuellung bleibt
+ein Relief in mittlerer Groesse: Staubgebiet samt Saum gegen entferntere
+Gebiete.
+
+Test: Standard 60, bei 0 keine Reliefkarte, Ruhebild unveraendert, im Flug
+aendert das Relief das Bild, Regler steht im Projekt.
+
 ## Stand a26 (01.01.2027): nahe Sterne sind immer da
 
 Rueckmeldung von Michael: Bei weichem Anfahren und Abbremsen blendeten die

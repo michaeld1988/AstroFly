@@ -206,6 +206,14 @@ aufgebaut (vorher konnte ein Bild im Export dunkel werden).
   ist (sonst Kanten); freigelegte Füllung fällt sofort auf, deshalb
   benachbarte Wolken elastisch koppeln und Staub nur wenig verschieben;
   weiche Überblendungen zwischen Ebenen erzeugen Doppelbilder.
+  **Relief (nur Alpha, seit a27):** Regler `ctlObjRelief` (Standard 60, 0 = aus
+  und pixelgleich zur a26). `objReliefMap` findet Staubgebiete, die rundum von
+  Hellerem eingefasst sind (obere Hülle der Helligkeit in drei Größen), und
+  `buildObjField` hebt sie als Plateau ins Tiefenfeld, bevor `objEnvelope`
+  die Steilheit begrenzt. Eine durchgehende Fläche, keine Ebenen. Lehre:
+  Feine Staubbahnen als eigene Ebenen herauszulösen scheitert an der Füllung
+  (glatte Flächen, sobald der Staub mehr als seine halbe Breite wandert);
+  drei Ansätze dazu sind in `alpha/ALPHA.md` (Stand a27) festgehalten
   **Export-Farbwandlung (seit a10):** `yuvConverter` wandelt jedes
   Exportbild in einem eigenen kleinen WebGL-Kontext selbst nach I420
   (BT.709, begrenzter Bereich 16..235) und übergibt es mit fester

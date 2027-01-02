@@ -320,6 +320,60 @@ async function testChannel(browser, base, channel) {
         return { built: !!objSeg && !!texObjF, isles: objSeg ? objSeg.nIsle : 0, restDiff: d / (640 * 360 * 3), moved: mv / (640 * 360), err };
       });
       check(channel, "Wolken-Objekte (Ruhebild = Foto, Flug rendert)", a.obj && o.built && o.err === 0 && o.restDiff < 1.5 && o.moved > 0.05, JSON.stringify(o));
+      // Relief (nur in Kanaelen, die den Regler schon haben): Staubgebiete treten im Flug hervor,
+      // das Ruhebild bleibt das Foto, bei 0 ist alles wie ohne Relief
+      if (await page.evaluate(() => !!document.getElementById("ctlObjRelief"))) {
+        const r = await page.evaluate(async () => {
+          const grab = () => { const px = new Uint8Array(640 * 360 * 4); gl.readPixels(0, 0, 640, 360, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+          const keep = { w: canvas.width, h: canvas.height, v: $("ctlObjRelief").value };
+          // Regler setzen und warten, bis Zerlegung und Tiefenfeld dazu passen (der Neuaufbau laeuft verzoegert)
+          const set = async (v) => {
+            const el = $("ctlObjRelief"); el.value = v; el.dispatchEvent(new Event("input", { bubbles: true }));
+            for (let k = 0; k < 100; k++) {
+              render(0);
+              if (objSeg && objSeg.flip === objSegSig() && objFieldSig === objFieldSignature()) {
+                // auch verzoegerte Sternpuffer (Sternzahl 0) abwarten, sonst unterscheiden sich die Bilder nur darin
+                await new Promise((res) => setTimeout(res, 400));
+                render(0);
+                return true;
+              }
+              await new Promise((res) => setTimeout(res, 100));
+            }
+            return false;
+          };
+          const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 12) n++; return n; };
+          canvas.width = 640; canvas.height = 360;
+          applyFlightPreset("nebGentle");
+          const sc = state.starCount;
+          state.starCount = 0;
+          const tm = state.duration / 2;
+          // Ruhebild: Kamera ohne Zoom und ohne Neigung (dann darf die Tiefe nichts verschieben),
+          // unabhaengig davon, was vorherige Pruefungen am Flug verstellt haben
+          const realCam = camAt, tilt = [state.tiltX, state.tiltY];
+          const rest = () => {
+            camAt = (t) => ({ ...realCam(t), zoom: 1, tiltAddX: 0, tiltAddY: 0, driftTX: 0, driftTY: 0 });
+            state.tiltX = 0; state.tiltY = 0;
+            render(0); gl.finish(); const px = grab();
+            camAt = realCam; state.tiltX = tilt[0]; state.tiltY = tilt[1];
+            return px;
+          };
+          const ok0 = await set(0);
+          const r0 = rest(); render(tm); gl.finish(); const m0 = grab();
+          const off = objSeg.relief === null;
+          const ok1 = await set(100);
+          const r1 = rest(); render(tm); gl.finish(); const m1 = grab();
+          let lo = 1e9, hi = -1e9, on = 0;
+          if (objSeg.relief) for (const v of objSeg.relief) { if (v < lo) lo = v; if (v > hi) hi = v; if (v > 0.5) on++; }
+          const out = { std: keep.v, gebaut: ok0 && ok1, aus: off, ruhe: diff(r0, r1), flug: diff(m0, m1), bereich: [+lo.toFixed(3), +hi.toFixed(3)],
+            anteil: +(on / (objSeg.w * objSeg.h)).toFixed(4), projekt: "ctlObjRelief" in captureControls(), glErr: gl.getError() };
+          await set(keep.v);
+          state.starCount = sc; canvas.width = keep.w; canvas.height = keep.h; render(0);
+          return out;
+        });
+        check(channel, "Relief: Standard 60, bei 0 aus, Ruhebild bleibt das Foto, im Flug treten Staubgebiete hervor, Regler steht im Projekt",
+          r.std === "60" && r.gebaut && r.aus && r.ruhe === 0 && r.flug > 500 && r.bereich[0] >= 0 && r.bereich[1] <= 1.001 && r.anteil > 0 && r.anteil < 0.3 && r.projekt && r.glErr === 0,
+          JSON.stringify(r));
+      }
       // Export-Farbwandlung: Testfarben muessen exakt als BT.709 im begrenzten Bereich ankommen
       // (Weiss 235, Schwarz 16), auch bei Breiten, die nicht durch 8 teilbar sind
       const y = await page.evaluate(async () => {

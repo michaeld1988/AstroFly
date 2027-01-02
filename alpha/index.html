@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>AstroFly Alpha – 3D flight through astrophotos</title>
-<link rel="stylesheet" href="style.css?v=2027-01-01-a26">
+<link rel="stylesheet" href="style.css?v=2027-01-02-a27">
 </head>
 <body>
 
@@ -536,6 +536,12 @@
         </label>
         <p class="tip hint2" id="hintObjDust" hidden data-i18n="objDustHint">How far dark clouds
         float in front of the glow they cover.</p>
+        <label class="slider">
+          <span><span data-i18n="objRelief">Relief</span> <button class="qm" data-help="hintObjRelief">?</button> <output id="outObjRelief">60</output></span>
+          <input type="range" id="ctlObjRelief" min="0" max="100" step="1" value="60">
+        </label>
+        <p class="tip hint2" id="hintObjRelief" hidden data-i18n="objReliefHint">Lets regions with dust
+        stand out from the glow as a relief.</p>
       </details>
       <details class="adv" open>
         <summary><span data-i18n="advVol">Volumetric nebula</span><span class="grow"></span><span class="badge" data-i18n="expBadge">Experimental</span></summary>
@@ -1510,9 +1516,9 @@
 <script src="vendor/mp4-muxer.js"></script>
 <script src="vendor/webm-muxer.js"></script>
 <script src="vendor/UTIF.js"></script>
-<script src="i18n.js?v=2027-01-01-a26"></script>
-<script src="objectinfo.js?v=2027-01-01-a26"></script>
-<script src="platesolve.js?v=2027-01-01-a26"></script>
-<script src="app.js?v=2027-01-01-a26"></script>
+<script src="i18n.js?v=2027-01-02-a27"></script>
+<script src="objectinfo.js?v=2027-01-02-a27"></script>
+<script src="platesolve.js?v=2027-01-02-a27"></script>
+<script src="app.js?v=2027-01-02-a27"></script>
 </body>
 </html>
